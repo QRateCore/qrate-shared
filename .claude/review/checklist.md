@@ -79,6 +79,20 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
     it, or fixes it in the same change, to use a load-tolerant budget.
   - **Same test file logged this way in a second review** → **P2** until its budget is fixed (match on
     the trap slug + test file; older entries under `flaky-unit-under-load` / `full-suite-red` count).
+  - **The fix for a repeat (P2) timing red is the app's GLOBAL ceiling, not a per-file one**
+    (2026-11-28, Avi). When the same test file has been logged under this trap twice, the fix raises
+    `testTimeout` / `hookTimeout` in that app's `vitest.config.ts` (and Testing Library's
+    `asyncUtilTimeout` in its `setupFiles`, when the reds are `findBy` / `waitFor` misses) — e.g.
+    qrate-owner-webapp da73e823: 20 s / 30 s / 3 s for apps/owner and apps/mobile. A NEW per-file
+    `vi.setConfig({ testTimeout })` or per-file `configure({ asyncUtilTimeout })` added to fix such a red
+    is **P3** (`per-file-timeout-instead-of-global`): it fixes one file while the next heavy file reddens,
+    and it silently ignores a later change to the global ceiling. Keep a per-file budget only for a file
+    that needs MORE than the global ceiling, with a comment saying why. A per-file value EQUAL to the
+    global one is redundant; one BELOW it overrides and tightens the ceiling for that file (it is often
+    the cause of the red) — remove it (both P3, never a block).
+    *Why: 2026-11-15→28 the owner suite gained ~10 per-file 20 s budgets one review at a time while
+    other heavy files kept going red (45 timeouts in 27 files at load ~32 on c306e039); one global
+    ceiling made the full run green at load 56 (850/850 files).*
   *Why: 2026-11-15/16 the owner full suite went red under load (EditModal 5 s timeouts,
   `FoodLibraryTable.perf` 200 ms budget) in several sessions, and each time the files passed alone —
   "passes alone" must be proven and recorded, never assumed, and two reviewers must reach the same

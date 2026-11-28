@@ -97,7 +97,7 @@ that way: judge the diff on its own.
       counts; (2) a timing-budget red (perf budget, test timeout) that passes when rerun ALONE at the
       same HEAD on a non-saturated machine — checklist A6t: P3, logged under trap
       `full-suite-red-perf-budget-under-load` with the test file, listed in the verdict with the load
-      average and the solo-run output (P2 if the same file was logged before). A suite you could not run and the builder did not evidence is NOT VERIFIED, which is
+      average and the solo-run output (P2 if the same file was logged before; its fix is the app's global vitest ceiling, not a new per-file timeout — A6t). A suite you could not run and the builder did not evidence is NOT VERIFIED, which is
       also a BLOCK for any diff that touches code, tests, build or CI config.
    c. **Latest E2E-Dev.** If the repo's dev pipeline has an E2E-Dev stage, look up its most recent
       run:
