@@ -228,6 +228,16 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   would now fail, and (b) prefix / attribute / regex selectors (`[data-testid^="…"]`, `[data-testid*="…"]`,
   `getByTestId(/…/)`) that would now ALSO match the new element and change a count or trip strict mode. Each
   hit is fixed in the same change, or **P1 BLOCK** (E2E-Dev goes red).
+- **C11 A local `karTestidContract` red is judged against the canary's ORIGIN manifest** (2026-11-29, Avi;
+  `local-sibling-canary-checkout-stale`). Patron `src/components/menu-layouts/kar/__tests__/karTestidContract.test.tsx`
+  reads `../qrate-canary/src/contracts/kar-testids.json` from the SIBLING checkout, and the CodePipeline CI
+  stage skips it (patron-only clone). When it is red in the builder's or the reviewer's full run, re-run it
+  against `git -C ../qrate-canary show origin/main:src/contracts/kar-testids.json` (fast-forward the sibling,
+  or lay out a scratch dir as `<dir>/qrate-patron-webapp` + `<dir>/qrate-canary/src/contracts/kar-testids.json`).
+  Red against origin ⇒ a real contract break: A6 applies (**P1**). Green against origin and red only against a
+  stale sibling ⇒ **P3**, not a BLOCK; the brief or review names the sibling's HEAD sha and its
+  `git -C ../qrate-canary rev-list --count HEAD..origin/main`. *Why: at patron d2bff437 the contract had 5
+  reds only because the local qrate-canary (4ed7be0) was 140 commits behind origin (8d63e61: 150 passed).*
 
 ## D. Cross-repo contracts
 
@@ -249,6 +259,17 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   where local and UTC dates differ — not only against an all-day fixture. The reviewer greps the callers.
   *(Suggestions API took optional `local_time`/`day_of_week`, fell back to UTC; the patron never sent
   them; dev Anant evening orders got no suggestions.)*
+- **D5 A new enum value on an existing response field ⇒ every deployed consumer handles it before or with
+  core** (2026-11-29, Avi; `owner-ui-misreads-new-status`, recurring). **Trigger:** a core diff that writes or
+  returns a new string value for an existing response field (`status`, `kind`, `type`, `state`, …): run
+  `git diff <base>..HEAD -- backend layers | grep -nE "^\+.*'[a-z_]+'"` and read the hits for values that
+  reach an existing field. For each new value, grep every consumer repo's origin default branch for that
+  field's switch / ternary / union type (`git -C <repo> grep -nE "<field> ===|<field>: '|case '" origin/main`).
+  Each consumer must handle the value in a commit already on its origin or in the same review batch;
+  otherwise the core change is held (**P1**). An unhandled value usually falls into the `else` branch and
+  says the opposite. *Why: core d1e19bed returned replies with status `'off'`; owner
+  `scheduleReplies.ts:49` (`r.status === 'proposed' ? … : '… accepted …'`) read a day off as "X accepted
+  Dinner on Thu" until 7c9e98fa.*
 
 ### Release trains
 
@@ -286,6 +307,14 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   run at the reviewed HEAD (transcript path + its `N passed` line). `--list`, `tsc`, a scheduled run, or a
   run of an image that predates the change is not evidence. Missing evidence for a qrate-canary change
   = **P1 BLOCK**. Applies to every canary-spec change, scheduled or not (E3 still governs arming).
+- **E7 Scheduling a canary rewrites what still says it is unscheduled, in the same commit** (2026-11-29, Avi;
+  `stale-doc-after-contract-change`, recurring). **Trigger:** a diff that adds a `"scheduleName"` to
+  `infrastructure/canary-schedule-map.json`. For each added `canaryKey`, run
+  `git grep -n -B6 -A6 '<key>' HEAD -- playwright.config.ts src/__tests__/schedule-coverage-guard.spec.ts | grep -iE 'unschedul|no schedule row|on-demand only'`
+  and read the hits that belong to that key's own `KNOWN_EXCEPTIONS` entry or project block. Each must be
+  removed or rewritten in the same commit; a leftover is **P3**. *Why: the first tablet-take-order schedule
+  commit left its KNOWN_EXCEPTIONS entry and the `playwright.config.ts` project comment saying "unscheduled";
+  5a47491 rewrote both.*
 
 ## F. Firmware (qrate-table-device)
 
