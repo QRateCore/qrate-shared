@@ -155,6 +155,14 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   cart-suggestions review). A new test file that skips without `TEST_DATABASE_URL` ⇒ it is added to the CI
   schema-integration step in `infrastructure-cdk-cicd/lib/cicd-core-pipeline-stack.ts`, or it never runs in
   the pipeline.
+  **Skipped in CI needs a written re-run precondition** (2026-12-01, Avi; `db-tests-skip-in-ci`, recurring,
+  from the rec_slates cleanup review of core 73fa1197). A new test file (or test) that needs a real
+  database and is skipped in CI (no CI step runs it) is a **P2**, unless the commit message names (a) the
+  exact command and precondition to run it locally, with the result at the pushed sha, and (b) the
+  pipeline change that will run it in CI, or states why none is planned. **Trigger:** for each test file
+  the diff adds or edits, `grep -nE "TEST_DATABASE_URL|_DB_REQUIRED" <file>`; for each hit,
+  `grep -n "<file basename>" infrastructure-cdk-cicd/lib/cicd-core-pipeline-stack.ts` at the reviewed HEAD
+  — no hit means it is skipped in CI; then read the commit message(s) for (a) and (b).
 - **B12 Import dedupe is count-aware** (2026-11-19, Avi; `import-dedup-drops-genuine-repeats`, recurring,
   from the bookkeeping-entries review). A bulk import that skips lines already saved must skip at most as
   many copies of a key as are ALREADY SAVED (a Counter, not a set), and must never dedupe lines within the
