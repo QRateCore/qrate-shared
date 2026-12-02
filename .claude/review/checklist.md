@@ -159,15 +159,41 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   from the rec_slates cleanup review of core 73fa1197). A new test file (or test) that needs a real
   database and is skipped in CI (no CI step runs it) is a **P2**, unless the commit message names (a) the
   exact command and precondition to run it locally, with the result at the pushed sha, and (b) the
-  pipeline change that will run it in CI, or states why none is planned. **Trigger:** for each test file
-  the diff adds or edits, `grep -nE "TEST_DATABASE_URL|_DB_REQUIRED" <file>`; for each hit,
-  `grep -n "<file basename>" infrastructure-cdk-cicd/lib/cicd-core-pipeline-stack.ts` at the reviewed HEAD
-  — no hit means it is skipped in CI; then read the commit message(s) for (a) and (b).
+  pipeline change that will run it in CI, or states why none is planned. **Applies in EVERY repo, not only
+  core** (widened 2026-12-02, Avi; `db-tests-skip-in-ci`, recurring, from qrate-recommender
+  `tests/test_knowledge_tags_pg.py`, added in c673cbc and skipped in CI until core 4a2786dd wired it).
+  **Trigger:** for each test file the diff adds or edits,
+  `grep -nE "TEST_DATABASE_URL|_TEST_URL|_(DB|PG)_REQUIRED" <file>`; for each hit, grep its basename in
+  the file(s) that run THIS repo's tests in CI: core —
+  `grep -n "<file basename>" infrastructure-cdk-cicd/lib/cicd-core-pipeline-stack.ts` at the reviewed HEAD;
+  any other repo — the stack in core that names it, found by its repo constant
+  (`git -C <core checkout> grep -l "'<repo>'" origin/main -- infrastructure-cdk-cicd/lib/ | grep pipeline-stack`,
+  e.g. qrate-recommender → `cicd-recommender-pipeline-stack.ts`, qrate-customer-service-webapp →
+  `cicd-servejoy-pipeline-stack.ts`), then
+  `git -C <core checkout> show origin/main:<that stack> | grep -n "<file basename>"`; plus any buildspec in
+  the repo itself (`git ls-files | grep -i buildspec`, then grep each). When no stack names the repo
+  (qrate-drinks-webapp: its deployed pipeline has no stack source), read the deployed CodeBuild project's
+  buildspec (`aws codebuild batch-get-projects --names <project> --profile qrate --query 'projects[0].source.buildspec'`);
+  a file that cannot be found is never read as "no hit". No hit in any of them means it is skipped in CI;
+  then read the commit message(s) for (a) and (b).
 - **B12 Import dedupe is count-aware** (2026-11-19, Avi; `import-dedup-drops-genuine-repeats`, recurring,
   from the bookkeeping-entries review). A bulk import that skips lines already saved must skip at most as
   many copies of a key as are ALREADY SAVED (a Counter, not a set), and must never dedupe lines within the
   batch itself — two identical real lines (same date, payee, amount) are two entries. Require a test that
   saves 1 and imports 2 identical lines and asserts exactly 1 is added.
+- **B13 A new allergen writer must survive the legacy Dietary routes** (2026-12-02, Avi;
+  `partial-junction-row-wipes-allergens`, recurring, from core d5e28c87 / recommender 2090de5, fixed in core
+  4a2786dd). A diff (core or qrate-recommender) that adds a writer of `food_tags.allergens`, or of any other
+  allergen store (`menu_item_dietary_tags`, `allergens_state`, an allergen suggestion that an accept turns
+  into `food_tags.allergens`), must show that the legacy junction-rebuilding Dietary routes
+  (`routes/owner_dietary.py`: `add_dietary_tags`, `bulk_update_dietary_tags`, `_sync_tag_array_to_food_tags`)
+  cannot erase what it wrote: a test (real Postgres where a trigger is involved) that writes through the new
+  path, then calls a legacy route on the same dish, and asserts the new value is still there. Not shown ⇒
+  **P2**. **Trigger:** `git diff <base>..HEAD -- . ':!*/tests/*' ':!tests/*' | grep -nE '^\+.*allergen'` and
+  read the hits for writes (UPDATE / INSERT / `jsonb_set` / `||` on an allergen store, or a key map that
+  routes a value into one); for each writer, run
+  `git diff <base>..HEAD -- '*tests*' | grep -nE '^\+.*(add_dietary_tags|bulk_update_dietary_tags|_sync_tag_array_to_food_tags)'`
+  on the core diff of the same batch — no hit means it is not shown.
 
 ## C. Webapps (owner / admin / patron / waiter / wine / landing)
 
@@ -278,6 +304,20 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   says the opposite. *Why: core d1e19bed returned replies with status `'off'`; owner
   `scheduleReplies.ts:49` (`r.status === 'proposed' ? … : '… accepted …'`) read a day off as "X accepted
   Dinner on Thu" until 7c9e98fa.*
+- **D6 A core change that bundles a sibling repo names the sibling commit, already on the sibling's default
+  branch** (2026-12-02, Avi; from core 7798c5f1 / f602161e). When a core diff builds, copies or deploys code
+  from a sibling repo (e.g. the ranker-retrain image staged by `scripts/bundle-recommender.sh` from
+  qrate-recommender), the bundle takes whatever is on the sibling's default branch at deploy time. So the
+  commit message names the sibling commit the deploy needs (`<sibling> <sha>`), and that sha is already on
+  the sibling's origin default branch before the core deploy. Missing name, or a sha not yet on the sibling's
+  origin ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- scripts/ infrastructure-cdk/ '*Dockerfile*' | grep -nE '^\+.*(qrate-recommender|bundle-[a-z-]+\.sh)'`
+  (build and bundle paths only, so prose that names the sibling does not fire it) plus
+  `git diff --name-only <base>..HEAD | grep -E '^scripts/bundle-|^backend/lambdas/ranker-retrain/'`; on any
+  hit, `git log --format=%B <base>..HEAD | grep -noE '<sibling, e.g. recommender> [0-9a-f]{7,40}'`, and for
+  each sha `git -C <sibling checkout> fetch origin <default>` then
+  `git -C <sibling checkout> merge-base --is-ancestor <sha> origin/<default>` (exit 0 = on the remote;
+  qrate-recommender's default is `master`).
 
 ### Release trains
 
@@ -369,6 +409,15 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   any id a canary or E2E spec asserts) must have, in the same commit, a unit test that mounts the page or
   component and finds that id — including its gated/disabled states. A manual browser run is not evidence;
   only a test keeps the contract honest when the control is later moved or renamed.
+  **An id asserted only as absent is not rendered** (2026-12-02, Avi;
+  `app-doc-selector-contract-without-unit-test`, recurring, from owner 59f5885e). A test that only asserts an
+  id is ABSENT (`queryByTestId(…)).toBeNull()`, `.not.toBeInTheDocument()`, `toHaveCount(0)`) does not count
+  as rendering it: G6 needs at least one test that FINDS it. Missing ⇒ **P3**. **Trigger:** for each
+  selector id the diff adds to an App-Doc procedure,
+  `git grep -nE "[\"'\`]<id>[\"'\`]" HEAD -- '*.test.tsx' '*.test.ts' | grep -vE "queryByTestId\([^)]*\)\)\.(toBeNull|not\.)|not\.toBeInTheDocument|toHaveCount\(0\)"`
+  — no output means no test finds it. For a templated id (`mw-tag-sugg-row-{suggestionId}`) search the
+  prefix OPEN-ENDED, with no closing quote: `"[\"'\`]mw-tag-sugg-row-"` (it matches both
+  `'mw-tag-sugg-row-s1'` and `` `mw-tag-sugg-row-${id}` ``).
 - **G7 A recommendation fallback applies the same eligibility as the primary path** (2026-11-11;
   `served-fallback-ranker-ignores-course`, recurring). Any fallback that answers a Sage / recommendation ask
   from a different source than the stored buckets (`rank()`/`candidates()`, a relaxed or widened query, a
@@ -394,6 +443,20 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   and every variant of it ("title row", "beside the (page) title", "under the title", "status row",
   "toolbar") — not only its `data-testid` — and fix each one. Bump `DOC_VERSION` and add a CHANGELOG line
   in the same commit.
+  **Re-read the gating when the server changes during review** (2026-12-02, Avi;
+  `app-doc-prose-stale-after-ui-change`, recurring, from owner 59f5885e review round 3). When a review batch,
+  or a re-review round, carries a server change (core or qrate-recommender) to a feature whose owner App-Doc
+  procedure the batch adds or edits, re-read that procedure's `gating` and `success` text against the
+  server behaviour at the REVIEWED heads, not as it was when the prose was written. A claim the server no
+  longer honours is **P3**. **Trigger:** the procedures the batch adds or edits are the union of
+  `git diff <base>..HEAD -- apps/owner/src/app/owner/app-doc/execution.ts | grep -nE "^[+-]  '[a-z0-9.-]+': \{"`
+  (added or removed keys) and the procedure enclosing every changed hunk:
+  `git diff -U0 <base>..HEAD -- apps/owner/src/app/owner/app-doc/execution.ts | grep -oE '^@@ [^+]*\+[0-9]+' | grep -oE '[0-9]+$' | while read n; do git show HEAD:apps/owner/src/app/owner/app-doc/execution.ts | head -n "$n" | grep -E "^  '[a-z0-9.-]+': \{" | tail -1; done | sort -u`;
+  for each,
+  `git show HEAD:apps/owner/src/app/owner/app-doc/execution.ts | grep -n -A12 "'<procedure>': {" | grep -E 'gating:|success:'`,
+  then check each claim against the sibling repo's diff in the batch. *Why: recommender 2090de5 (round 2)
+  began raising every never-raised kind on reviewed dishes while the owner gating still said only
+  never-suggested allergen cautions were raised there.*
 - **G10 A side-write inside an editor must rebase what Save compares against** (2026-11-12;
   `save-baseline-stale-after-side-write`, recurring). When a window writes something on the side (edit or
   delete a library entry, rename a shared resource) while still offering Save, the snapshot Save diffs
