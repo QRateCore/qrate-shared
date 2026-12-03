@@ -84,7 +84,10 @@ The gate files are **identical in every QRate repo**. To change any of them:
    first (checklist A6, gate-only syncs).
 4. Run `python3 .claude/review/sync_gate.py --from . --to <dir containing all the repo checkouts>`.
    It copies the gate files into every sibling QRate repo and merges the hooks into each
-   `.claude/settings.json`. It refuses to overwrite a newer `GATE_VERSION`.
-5. Commit in each repo. Each of those commits goes through the gate like any other change.
+   `.claude/settings.json`. It refuses to overwrite a newer `GATE_VERSION`. It also appends
+   `.claude/review/__pycache__/` to each repo's `.gitignore` when that line is missing.
+5. Commit in each repo. Check `git status` first: the commit holds ONLY gate files, the hook merge and
+   the `.gitignore` lines sync_gate added; anything else, including a stray `.pyc`, is out (checklist
+   G17). Each of those commits goes through the gate like any other change.
 
 Pushes made by hand in a terminal outside Claude Code are not gated.

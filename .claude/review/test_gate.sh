@@ -387,4 +387,32 @@ gtotal=$(printf '%s\n' "$GEN" | head -1 | cut -d' ' -f1); gmiss=$(printf '%s\n' 
 printf '%s\n' "$GEN" | grep '^GENMISS' || true
 if [ -n "$gtotal" ] && [ "$gmiss" = 0 ]; then pass=$((pass+1)); echo "generated corpus: $gtotal variants, 0 allowed"
 else fail=$((fail+1)); echo "FAIL: generated corpus: ${gmiss:-?} of ${gtotal:-?} variants allowed"; fi
+# sync_gate.py keeps .claude/review/__pycache__/ ignored: append-only, idempotent (checklist G17)
+SG="$(dirname "$Q")/sync_gate.py"
+if [ -f "$SG" ]; then
+  SGOUT=$(python3 - "$SG" "$T/sg" <<'PYEOF'
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("sg", sys.argv[1]); sg = importlib.util.module_from_spec(spec); spec.loader.exec_module(sg)
+root = pathlib.Path(sys.argv[2]); bad = []
+def case(name, before):
+    r = root / name; r.mkdir(parents=True)
+    gi = r / ".gitignore"
+    if before is not None: gi.write_text(before)
+    sg.ensure_pycache_ignored(r, dry=True)
+    if (gi.read_text() if gi.exists() else None) != before: bad.append(name + ": dry-run wrote")
+    sg.ensure_pycache_ignored(r, dry=False); once = gi.read_text()
+    sg.ensure_pycache_ignored(r, dry=False); twice = gi.read_text()
+    if once != twice: bad.append(name + ": not idempotent")
+    if [l.strip() for l in twice.splitlines()].count(sg.PYCACHE_LINE) != 1: bad.append(name + ": line count != 1")
+    if before and not twice.startswith(before): bad.append(name + ": existing content disturbed")
+    if before and sg.PYCACHE_LINE in before.splitlines() and twice != before: bad.append(name + ": changed a file that had the line")
+case("none", None)
+case("nonl", "node_modules/\n.env")
+case("nl", "node_modules/\n")
+case("has", "x/\n.claude/review/__pycache__/\ny/\n")
+print("OK" if not bad else "\n".join(bad))
+PYEOF
+)
+  if [ "$SGOUT" = OK ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL: sync_gate pycache ignore: $SGOUT"; fi
+fi
 echo "passed=$pass failed=$fail"; rm -rf "$T"; [ $fail -eq 0 ]

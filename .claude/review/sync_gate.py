@@ -8,6 +8,7 @@ QRate GitHub org are touched). For each target it:
   * copies the gate files (FILES below) unless the target's GATE_VERSION is newer than the source's
   * merges the two hooks into .claude/settings.json, keeping every other key
   * un-ignores the gate paths if the repo's .gitignore hides .claude/
+  * appends `.claude/review/__pycache__/` to .gitignore if that exact line is missing (checklist G17)
 It never commits. Review and commit in each repo yourself; each commit passes through the gate.
 """
 from __future__ import annotations
@@ -92,6 +93,22 @@ def unignore(repo: Path, dry: bool) -> str:
     return f".gitignore patched ({len(ignored)} paths were ignored" + (f"; STILL ignored: {still}" if still and not dry else "") + ")"
 
 
+PYCACHE_LINE = ".claude/review/__pycache__/"
+
+
+def ensure_pycache_ignored(repo: Path, dry: bool) -> str:
+    """Append-only and idempotent: add PYCACHE_LINE unless .gitignore already has that exact line."""
+    gi = repo / ".gitignore"
+    text = gi.read_text() if gi.exists() else ""
+    if PYCACHE_LINE in (ln.strip() for ln in text.splitlines()):
+        return ""
+    if not dry:
+        with gi.open("a") as fh:
+            fh.write(("\n" if text and not text.endswith("\n") else "") +
+                     "\n# QRate review gate — Python bytecode (checklist G17)\n" + PYCACHE_LINE + "\n")
+    return ".gitignore: added " + PYCACHE_LINE
+
+
 def sync_one(src: Path, dst: Path, dry: bool) -> str:
     sv, dv = version(src), version(dst)
     if dv and _vkey(dv) > _vkey(sv):
@@ -111,6 +128,9 @@ def sync_one(src: Path, dst: Path, dry: bool) -> str:
     u = unignore(dst, dry)
     if u:
         notes.append(u)
+    g = ensure_pycache_ignored(dst, dry)
+    if g:
+        notes.append(g)
     return ", ".join(notes)
 
 

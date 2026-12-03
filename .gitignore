@@ -4,3 +4,6 @@ dist/
 tsconfig.tsbuildinfo
 *.tsbuildinfo
 .DS_Store
+
+# QRate review gate — Python bytecode (checklist G17)
+.claude/review/__pycache__/

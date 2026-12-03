@@ -619,3 +619,18 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   command, the sha it ran on and the hit (file:line). A rule with no motivating commit names one before it
   ships. A rule that does not fire on its own motivating case cannot ship: missing or failed dry-run
   evidence ⇒ **P1**. The reviewer re-runs at least one recorded dry run.
+- **G17 A gate-sync commit carries ONLY gate files** (2026-12-03, Avi; `gate-pycache-committed`,
+  `gate-pycache-not-ignored`). Applies to any diff that changes `GATE_VERSION` or is a gate sync, in the
+  origin repo and in every repo the sync reaches. Allowed paths are exactly the files `sync_gate.py`
+  manages (its `FILES` list: `.claude/review/{qrate_review.py,sync_gate.py,checklist.md,test_gate.sh}`,
+  `.claude/agents/qrate-reviewer.md`, `.claude/rules/qrate-code-review-gate.md`), `.claude/settings.json`
+  (only the two `qrate_review.py` hook entries may change) and `.gitignore` (only lines ADDED by
+  `sync_gate.py`: its un-ignore block and `.claude/review/__pycache__/`; nothing removed). Trigger, per
+  repo: `git diff --name-only <base>..HEAD | grep -vxE '\.claude/(review/(qrate_review\.py|sync_gate\.py|checklist\.md|test_gate\.sh)|agents/qrate-reviewer\.md|rules/qrate-code-review-gate\.md|settings\.json)|\.gitignore'`
+  — any output line is a finding, plus any `^-` line in `git diff <base>..HEAD -- .gitignore`. Any other
+  path (a stray `.claude/review/__pycache__/*.pyc`, a scratch file, an app file riding along) ⇒ **P1**: the
+  builder drops it from the commit and re-reviews; app changes ship in their own reviewed commit.
+  `sync_gate.py` appends `.claude/review/__pycache__/` to every target's `.gitignore` (idempotent), so the
+  gate's own bytecode cannot be swept up by `git add -A`. *Why: the 2026-12-03.1 (C13) waiter gate commit
+  `063d8d7` (later amended to the pushed `9d8604b`) added a tracked 72 KB
+  `.claude/review/__pycache__/qrate_review.cpython-311.pyc`, and ~15 repos had no ignore for it.*
