@@ -414,6 +414,28 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   removed or rewritten in the same commit; a leftover is **P3**. *Why: the first tablet-take-order schedule
   commit left its KNOWN_EXCEPTIONS entry and the `playwright.config.ts` project comment saying "unscheduled";
   5a47491 rewrote both.*
+- **E8 A canary edited ahead of the app keeps its non-dev rows code-OFF, with a note naming the unblocking
+  release** (2026-12-03, Avi; `canary-env-skew-v-next-assertions`, recurring). A canary edited to assert a
+  patron or waiter behaviour that is not yet on staging/prod keeps every non-dev schedule row OFF IN CODE,
+  and a comment where the row is held back (`canary-scheduler-stack.ts` or the key's `KNOWN_EXCEPTIONS`
+  entry) names the release that unblocks it. A live `DISABLED` from the fleet switch is NOT off: a Canary
+  Hub Resume re-arms every code-ON row. **Trigger:** a diff that changes a canary spec or helper
+  (`git diff --name-only <base>..HEAD -- 'src/*.spec.ts' 'src/helpers/' ':!src/__tests__/'`) whose message
+  names an app commit (`git log --format=%B <base>..HEAD | grep -oE '(patron|waiter) [0-9a-f]{7,40}'`).
+  For each named sha, read the rev on prod: `get-pipeline-state` of `qrate-cicd-qrate-<app>-release`
+  (`--profile qrate`) → the `Deploy-Prod` execution id → `get-pipeline-execution … --query
+  'pipelineExecution.artifactRevisions[0].revisionId'`, then
+  `git -C <app checkout> merge-base --is-ancestor <sha> <prod rev>` (exit 1 = not on prod). For each
+  changed spec, take its project key from `playwright.config.ts` (`testMatch`) and run
+  `git grep -nE "^[[:space:]]*'<key>',?[[:space:]]*$|'<key>':" HEAD -- infrastructure/lib/canary-scheduler-stack.ts src/__tests__/schedule-coverage-guard.spec.ts`;
+  a hit inside `PROD_PROVEN` (= `PROD_ENABLED`), or `'staging'` in `ENABLED_ENVS` while the key has a
+  staging row, means the row is code-ON. Code-ON non-dev row for behaviour not on that env ⇒ **P1** (a
+  fleet Resume re-arms it and it runs red against that env; for a gate-critical key such as `kar-split`
+  the per-canary prod alarm pages). Code-OFF but no comment naming the
+  unblocking release ⇒ **P2** (nobody knows when to re-arm it, so it stays off after the release ships).
+  *Why: 1c6653a ported kar-split to patron d3d7128d's v9 split (dev only); the prod row was paused live
+  but `kar-split` stayed in `PROD_PROVEN` (code-ON) with no note there, and its `KNOWN_EXCEPTIONS` entry
+  said the prod row "stays".*
 
 ## F. Firmware (qrate-table-device)
 
