@@ -102,6 +102,21 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   step in `.claude/agents/qrate-reviewer.md` in the same version bump (grep both for the rule's key
   phrase, e.g. "only exception", "0 failed").
 
+- **A7 A comment or test title that states a behaviour matches the code** (2026-12-03, Avi;
+  `comment-contradicts-code`, recurring; from owner c9aad69a and table-device 32af2f6). A comment, docstring
+  or test title that the diff adds or edits and that states a behaviour (a duration or timing, which branch
+  runs, what is or is not captured, sent or shown) is read against the code it describes at HEAD, and a test
+  whose title claims a behaviour asserts it. Firmware/C++ struct and member blocks: after a member line is
+  edited, each trailing `//` comment still sits on the member it describes, and no line carries two.
+  Contradiction ⇒ **P3**. **Trigger:** test titles —
+  `git diff <base>..HEAD -- '*.test.*' '*__tests__*' '*test_*.py' | grep -nE '^\+[^+].*(it|test|describe)\(.*[^A-Za-z](as long as|until|for [0-9]+ ?(ms|s|sec|seconds)|takes|waits|within|before|after)[^A-Za-z]'`,
+  then read each hit's body for an assertion of the claim; firmware —
+  `git diff -U0 <base>..HEAD -- '*.h' '*.c' '*.cpp' | grep -nE '^\+[^+].*//.*[[:space:]]{2,}//'` (two
+  comments on one line) and `git diff -U0 <base>..HEAD -- '*.h' '*.c' '*.cpp' | grep -nE '^[+-][^+-].*;[[:space:]]*//'`
+  (each edited member with a trailing comment, read against its member). *Why: c9aad69a's test title said a
+  clip-less caption is shown "for as long as it takes to say" while `SimSpeaker.ts:148` moves on with no
+  wait; 32af2f6 merged `probeOffUntilMs`'s comment onto the `probeFresh` line (`app_recs.h:100`), the second
+  misplaced member comment in one change after `device_host.h`.*
 ## B. qrate-core — backend / schema / infra
 
 - **B1 CORS 3-file trap.** New HTTP method or CORS change ⇒ `Access-Control-Allow-Methods` updated in
@@ -308,6 +323,20 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   of scope) or without one (in scope). *Why: f6f11d5 filled a signed-in guest's profile diet and allergens
   into her slot from a `useEffect` (`TakeOrder.tsx:138`), which made the slot non-blank, so once she left her
   stale pin kept the slot and the next phone at the table had nowhere to show.*
+- **C14 A drawer or sheet opened from a notification takes its payload from THAT notification**
+  (2026-12-03, Avi; `drawer-catalog-drops-after-dismiss`, recurring; from patron df98b76c / 88dba770 /
+  bc14275d). A drawer, sheet or page opened from a bubble, toast, pill or other notification takes what it
+  shows (ids, token, `via`, counts) from the notification that was tapped: carried on it, or frozen from it
+  at the tap. It never re-reads live state (the current frame, the latest offer, a non-dismissed token) that
+  opening it, or a later event, can clear or replace. Payload re-read from live state ⇒ **P2**, and **P1** when
+  the drawer then shows fewer or none of the items the notification announced, or opens empty; correct but
+  with no test in which a NEWER notification (or the dismiss that opening causes) lands before the open and
+  the drawer still shows the tapped one's payload ⇒ **P3**. **Trigger:**
+  `git diff <base>..HEAD -- src apps ':!*__tests__*' ':!*.test.*' | grep -nE '^\+[^+].*open[A-Z][A-Za-z]*(Ref\.current)? *=[^=].*(frame|offer|toast|bubble|notification|pill|chip|alert|banner)|^\+[^+].*(frame|offer|toast|bubble|notification|pill|chip|alert|banner)\??\.[A-Za-z]+ *=== *open[A-Z]'`;
+  for each hit, read whether the open payload's ids and `via` come from the tapped notification or from live
+  state. *Why: from bc14275d, tapping an older queued Sage bubble while the frame held a newer token fell to
+  `{ itemIds: [], via: 'rail' }` (`KarSagePicks.tsx:409`): server-dropped picks lost, an empty drawer if the
+  rec route fails, and the funnel's `via` mislabelled.*
 
 ## D. Cross-repo contracts
 
@@ -369,6 +398,19 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   code builds at HEAD. *Why: a45295da documented table-activity as `tables[].seated.slot_pins` in the
   `table_seats.py` docstring while `owner_waiter.py` set `t['slot_pins']` and stripped `slot_pins` out of
   `seated`; the follow-up OpenAPI commit 87cff6d1 still carried it.*
+- **D8 A person's name spoken or shown for an order line comes from that LINE's owner** (2026-12-03, Avi;
+  `named-line-ignores-unattributed-orderers`, recurring in four reviews; from core 56a7d77f → 55352d01). Any
+  name spoken (puck, Sage) or shown for an order or order line is taken from a server-verified identity at
+  the level of that line, never from `orders.diner_id`: a multi-patron (table-session) order stores the PLACER
+  there, not whose each line is. Until a server-verified link from a line to a signed-in diner exists (none
+  does today; Avi's 11-28 ruling), a table-session line is NOT named at all.
+  Guest table aliases are never used as names. The DB-backed test fixture includes a whole-table order whose
+  lines are only a companion's and asserts the placer's name is not used. Missing ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- . ':!*/tests/*' ':!tests/*' ':!*.test.*' | grep -nE '^\+[^+].*diner_profiles[^;]*diner_id|^\+[^+].*diner_id[^;]*diner_profiles'`;
+  for each hit, read whether the name reaches a spoken or shown line about an order. *Why: 56a7d77f named the
+  refill drinker through `LEFT JOIN diner_profiles dp ON dp.id = l.diner_id` (from `orders.diner_id`), so a
+  whole-table order of only a companion's drinks was spoken with the placer's name until 55352d01 stopped
+  naming any table-session line.*
 
 ### Release trains
 
