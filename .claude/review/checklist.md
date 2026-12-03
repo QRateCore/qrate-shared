@@ -292,6 +292,23 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   with `?tab=` while unit tests that modelled the router passed; b5605e74's harness made `useSearchParams`
   follow `pushState`, an assumption only a real build can confirm.*
 
+- **C13 A tablet write into a phone-paired slot that the server did not tap keeps the stale-pin release**
+  (2026-12-03, Avi; `slot-pin-stale-consumes-phone-slot`, recurring; from waiter f6f11d5 / af57a2e). Waiter
+  tablet: `planSeats` (`lib/tablet/seatSync.ts`) treats a pin as STALE only while `blankSlot` is true for that
+  slot, and `slotGuests` hands a pinned slot to another phone only when it is blank. So any change that writes
+  a name, `dietary`, `allergens` or a draft line into a phone-paired slot, or pins one (`seat.pins`,
+  `withPins`, `nextPins`), from code the server did not trigger by tapping that slot — a `useEffect`, an
+  open / mount handler, a sync from the phone or the guest's profile (pre-fill, pin-on-open) — must show, with
+  a test, that when that slot's guest leaves (their `diner_id` drops out of `presentDiners`) the stale pin is
+  still released: `planSeats(…, present)` no longer reserves the slot and `slotGuests` puts a new phone in it
+  (or the write keeps `blankSlot` true). Otherwise the departed guest's slot consumes a phone slot forever and
+  a newly joined phone shows nowhere on the panel. Missing ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- 'apps/waiter/src/lib/tablet/*' 'apps/waiter/src/components/tablet/*' ':!*__tests__*' ':!*.test.*' | grep -nE '^\+[^+].*(guests\[[^]]+\] *=|\b(dietary|allergens|name): |\bpins\b *[:=]|\b(withPins|nextPins)\()'`;
+  for each hit, read whether the write runs from a server tap on that slot (an `onClick` / chip toggle — out
+  of scope) or without one (in scope). *Why: f6f11d5 filled a signed-in guest's profile diet and allergens
+  into her slot from a `useEffect` (`TakeOrder.tsx:138`), which made the slot non-blank, so once she left her
+  stale pin kept the slot and the next phone at the table had nowhere to show.*
+
 ## D. Cross-repo contracts
 
 - **D1 Serve/status state machine** (core + waiter + canary) changes together — `groupKeyForItem`,
