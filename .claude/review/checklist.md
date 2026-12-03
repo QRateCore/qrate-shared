@@ -272,6 +272,25 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   stale sibling ⇒ **P3**, not a BLOCK; the brief or review names the sibling's HEAD sha and its
   `git -C ../qrate-canary rev-list --count HEAD..origin/main`. *Why: at patron d2bff437 the contract had 5
   reds only because the local qrate-canary (4ed7be0) was 140 commits behind origin (8d63e61: 150 passed).*
+- **C12 Behaviour that rests on a framework integration the unit tests stub is proven against the real
+  integration** (2026-12-02, Avi; `test-models-framework-assumption`, from owner f1c81f9c and b5605e74 /
+  95c2248d). When a fix or feature works only because of how the framework behaves at runtime — Next's
+  `useSearchParams` following `history.pushState` / `replaceState`, whether `router.push` / `router.replace`
+  commits a same-page query change on the static export, router cache / prefetch, hydration — and its unit
+  tests replace that integration with a harness (`vi.mock('next/navigation', …)`, a hand-rolled
+  `useSearchParams` that follows the History API, a router that does or does not commit), at least one E2E
+  spec or a saved live-check transcript on the DEPLOYED build (dev URL, steps, observed URL/DOM, the
+  build's sha) exercises the real integration, before or with the push. Stub-only proof ⇒ **P2**; "verified
+  live on dev" with no transcript is not evidence. A new or edited E2E spec still needs its own green run
+  (A6(d)). **Trigger:** source lines —
+  `git diff <base>..HEAD -- '*.ts' '*.tsx' ':!*__tests__*' ':!*.test.*' ':!e2e/*' | grep -nE '^[+-][^+-].*(router\.(push|replace|refresh|back)|useSearchParams|usePathname|useRouter|history\.(push|replace)State|writeQuery|navigateInApp)'`;
+  on any hit, the tests the diff adds or edits that stub it —
+  `git diff --name-only <base>..HEAD -- '*.test.ts' '*.test.tsx' '*__tests__*' | xargs git grep -nE "(vi|jest)\.mock\(['\"]next/(navigation|router)|useSearchParams|(push|replace)State" HEAD --`;
+  on any hit, the evidence — `git diff --name-only <base>..HEAD -- e2e/` (each spec found must drive the
+  changed surface and have run green) and the commit message / brief for a transcript path. Neither ⇒ the
+  finding. *Why: f1c81f9c's `router.replace('…&tab=qr')` was a no-op on the static-export page hard-loaded
+  with `?tab=` while unit tests that modelled the router passed; b5605e74's harness made `useSearchParams`
+  follow `pushState`, an assumption only a real build can confirm.*
 
 ## D. Cross-repo contracts
 
@@ -318,6 +337,21 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   each sha `git -C <sibling checkout> fetch origin <default>` then
   `git -C <sibling checkout> merge-base --is-ancestor <sha> origin/<default>` (exit 0 = on the remote;
   qrate-recommender's default is `master`).
+- **D7 A contract change rewrites every doc that describes the old contract, in the same change**
+  (2026-12-02, Avi; `stale-doc-after-contract-change`, recurring — E7 is its canary case; from core a45295da
+  / 87cff6d1). When a diff changes an API response, request or DB contract — a field's name, its NESTING,
+  a status code, or what a value means — every docstring, code comment, OpenAPI description, README,
+  `.claude/rules/` doc and App-Doc line that describes the OLD shape is updated in the same change (or the
+  same review batch, for a doc in another repo). A leftover ⇒ **P2**: agents and client repos build
+  consumers from these docs. **Trigger:** the keys the diff writes or moves —
+  `git diff <base>..HEAD -- . ':!*/tests/*' ':!tests/*' ':!*.test.*' ':!*.md' ':!docs/*' | grep -E '^[+-][^+-]' | grep -oE "\[['\"][a-z_]+['\"]\] *=|['\"][a-z_]+['\"]: |ADD COLUMN IF NOT EXISTS [a-z_]+" | grep -oE '[a-z_]{3,}' | sort -u`
+  (plus any status-code literal on a changed line); for each key `<f>` whose name, nesting or meaning
+  changed, every dotted-path mention —
+  `git grep -nE "[]A-Za-z_]\.<f>([^A-Za-z0-9_]|$)" HEAD -- . ':!*/tests/*' ':!tests/*'` — and every
+  OpenAPI description of it (`git grep -n '<f>' HEAD -- docs/openapi/`), each read against the shape the
+  code builds at HEAD. *Why: a45295da documented table-activity as `tables[].seated.slot_pins` in the
+  `table_seats.py` docstring while `owner_waiter.py` set `t['slot_pins']` and stripped `slot_pins` out of
+  `seated`; the follow-up OpenAPI commit 87cff6d1 still carried it.*
 
 ### Release trains
 
