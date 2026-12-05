@@ -337,6 +337,21 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   state. *Why: from bc14275d, tapping an older queued Sage bubble while the frame held a newer token fell to
   `{ itemIds: [], via: 'rail' }` (`KarSagePicks.tsx:409`): server-dropped picks lost, an empty drawer if the
   rec route fails, and the funnel's `via` mislabelled.*
+- **C15 A guest's picture on a waiter tablet surface comes from the guest's full record, as on the Ordered
+  panel** (2026-12-05, Avi; `same-guest-different-picture-across-surfaces`, recurring; from waiter
+  85c688d). Any waiter tablet surface that draws a guest — a party slot (`adult-N` / `kid-N`), a `diner:<id>`
+  guest, a payer — takes the picture from the same source as the Ordered panel's guest chip: `GuestAvatar`
+  for a slot (the phone guest from `useSlotGuests`), else `guestPic(g)` on the table-activity guest itself, so
+  its `avatar_url` photo and its own fruit name win. A record rebuilt from an id alone
+  (`guestPic({ diner_id: … })`, `guestPic({ patron_id: … })`) skips both and seeds a fruit from the id, so a
+  guest with a photo or a chosen fruit shows a different picture there than on the Ordered panel. Never
+  initials (Avi 2026-12-04). Id-only record ⇒ **P3**; **P2** when that surface is where the server picks who
+  an item or a check is for (a For / Add-for picker, a guest chip row, a payer row). **Trigger:**
+  `git diff <base>..HEAD -- apps/waiter/src ':!*__tests__*' ':!*.test.*' | grep -nE '^\+[^+].*guestPic\(\{ *(diner_id|patron_id): *[^,}]+\}'`;
+  for each hit, check whether the full guest (activity guest, slot phone guest) is reachable from that
+  component or its parent. *Why: 85c688d's Review & send "For" picker (`ReviewSend.tsx:90`) and the
+  Review & send guest headers before it (`ReviewSend.tsx:129`) seeded `guestPic({ diner_id })` only, while
+  the Ordered panel chip (`OrderedPanel.tsx:304`) shows the same guest's photo.*
 
 ## D. Cross-repo contracts
 
