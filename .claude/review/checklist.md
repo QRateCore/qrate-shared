@@ -68,6 +68,19 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   this list is **P2**, and any red repo still in the batch is P1 under (b). *Why: in the 21.1 round three
   repos (qrate-core, qrate-engineering-team, qrate-patron-webapp) were found red only during review,
   which held the whole batch.*
+  **Re-check each tip right before its push** (2026-12-05, Avi; `gate-sync-upstream-moved-ci-in-flight`,
+  recurring). The health list is a snapshot; the pre-push rebase can land the gate commit on a tip nobody
+  checked. Right before pushing each repo, re-run `git ls-remote origin refs/heads/<default>`; for any
+  repo whose default branch moved since the health list was taken, cite the new tip's dev run (execution
+  id + status, `list-pipeline-executions --pipeline-name qrate-cicd-<repo>-dev`) or wait for its CI to go
+  green (for webapps whose dev pipeline has no separate CI stage, the `Deploy-Dev/BuildTestDeploy` action
+  that runs the tests) before pushing. A repo with no dev pipeline only needs the moved range read for
+  `.claude/` changes. Check after push: `git rev-parse <pushed gate commit>~1` is the tip it landed on;
+  any repo where that differs from the health-list sha must have its new tip's dev run cited in the
+  builder's report. Pushing onto an unchecked moved tip that turns out red ⇒ **P2**. *Why: in the
+  2026-12-05.2 round, qrate-core's base b27d142e still had CI running at brief time, and three repos moved
+  between the health list and the push (online-webapp 17d71893→f5eaf72e, patron 10f164c5→de256a90,
+  waiter cff67ee5→73e7d59); patron and waiter had dev builds still in progress.*
 - **A6t Timing-budget reds under load** (2026-11-16, Avi; trap `full-suite-red-perf-budget-under-load`,
   recurring). A timing-budget test (a perf budget such as "renders in <200 ms", or a 5 s test timeout)
   that fails ONLY in a saturated full run is rerun ON ITS OWN at the same HEAD, on a machine that is not

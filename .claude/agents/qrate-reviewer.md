@@ -89,7 +89,9 @@ that way: judge the diff on its own.
       `.claude/` gate files, the `.gitignore` lines sync_gate adds, docs), the CI stage result of the dev pipeline on the upstream tip counts,
       cited by pipeline execution id. A gate-only sync across repos must arrive with the builder's
       per-repo health list (latest dev run + E2E-Dev per repo; red repos left out with a reason —
-      checklist A6); check it, and treat a missing list as P2. A repo with no test suite at all: say so
+      checklist A6); check it, and treat a missing list as P2. Remind the builder of A6's "re-check each
+      tip right before its push": any repo whose `ls-remote` tip has moved since the list was taken needs
+      its new tip's dev run cited, or its CI green, before the push. A repo with no test suite at all: say so
       explicitly.
    b. **Any red test is a P1 BLOCK, whether or not this diff caused it.** "Pre-existing", "flaky",
       "unrelated" are not exceptions. Two exceptions only: (1) a diff whose purpose is fixing those reds,
