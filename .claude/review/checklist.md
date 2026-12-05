@@ -59,8 +59,9 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   tests so they never ran.*
   **Gate-only syncs list repo health first** (2026-11-22, Avi; from the 2026-11-21.1 rollout). Before a
   review of a diff that touches only the gate files (`.claude/review/`, `.claude/agents/qrate-reviewer.md`,
-  `.claude/rules/qrate-code-review-gate.md`, the gate hooks in `.claude/settings.json`) in more than one
-  repo, the brief lists, for EVERY repo in the sync, its latest dev pipeline execution (id, status,
+  `.claude/rules/qrate-code-review-gate.md`, the gate hooks in `.claude/settings.json`, and the
+  `.gitignore` lines `sync_gate.py` adds — its un-ignore block and `.claude/review/__pycache__/`, as in
+  G17) in more than one repo, the brief lists, for EVERY repo in the sync, its latest dev pipeline execution (id, status,
   source sha) as the CI / unit-test result, and its latest E2E-Dev run that actually ran (or "no E2E-Dev
   stage"). A repo that is red is left out of the sync up front, with the reason in the brief, or fixed
   first — it is not left for the reviewer to find as a BLOCK mid-review. A gate-only sync brief without
@@ -93,6 +94,23 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
     *Why: 2026-11-15→28 the owner suite gained ~10 per-file 20 s budgets one review at a time while
     other heavy files kept going red (45 timeouts in 27 files at load ~32 on c306e039); one global
     ceiling made the full run green at load 56 (850/850 files).*
+  - **A per-call `{ timeout }` is a per-file budget too** (2026-12-05, Avi;
+    `per-file-timeout-instead-of-global`, recurring). In a UNIT test, a `findBy*` / `findAllBy*` /
+    `waitFor` (or `expect.poll`) given its own `{ timeout: N }` to cure a red that appears only under
+    load (a full-suite run, a loaded machine) counts as a per-file budget: **P3**, from the FIRST
+    occurrence — the repeat count above does not have to be reached. The fix is the app's global Testing
+    Library `asyncUtilTimeout` in its `setupFiles` (and/or vitest `testTimeout` in `vitest.config.ts`),
+    never a per-call value. The same keep/remove rules apply: keep one only for a call that genuinely
+    needs MORE than the global ceiling, with a comment saying why. Playwright E2E specs are out of scope
+    (per-call timeouts are normal there). **Trigger:**
+    `git diff <base>..HEAD -- '*.test.*' '*__tests__*' ':!e2e/*' | grep -nE '^\+[^+].*[{,] *timeout: *[0-9_]+'`;
+    read each hit: a per-call async-util or test option whose comment or commit message names load, a
+    full-suite run or flakiness is the finding. *Why: qrate-patron-webapp 21d86368 gave
+    `findByTestId('sage-picks-toast', undefined, { timeout: 8000 })`
+    (`src/components/menu-layouts/kar/__tests__/KarExperience.sagePicks.test.tsx:166`) because the
+    re-raise "has taken >3 s" in a loaded full-suite run; the same file was logged under
+    `full-suite-red-perf-budget-under-load` the same day; the patron `vitest.config.ts` sets `testTimeout`
+    but no global `asyncUtilTimeout`.*
   *Why: 2026-11-15/16 the owner full suite went red under load (EditModal 5 s timeouts,
   `FoodLibraryTable.perf` 200 ms budget) in several sessions, and each time the files passed alone —
   "passes alone" must be proven and recorded, never assumed, and two reviewers must reach the same
@@ -426,6 +444,23 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   refill drinker through `LEFT JOIN diner_profiles dp ON dp.id = l.diner_id` (from `orders.diner_id`), so a
   whole-table order of only a companion's drinks was spoken with the placer's name until 55352d01 stopped
   naming any table-session line.*
+- **D9 A changed outcome of a cross-component contract rewrites the comments and copy that describe the old
+  outcome** (2026-12-05, Avi; `stale-comment-after-contract-change`, recurring; from patron 210eac14). The
+  in-app twin of D7: when a diff changes what an event, callback or shared signal LEADS TO (e.g. which
+  screen a `window` CustomEvent ends on, what a handler does with an error code), every code comment and
+  every piece of user-facing copy (error text, toasts, labels) in the emitters and listeners that still
+  describes the OLD outcome is updated in the same change. A leftover ⇒ **P3**. **Trigger:** event and
+  signal names on changed lines —
+  `git diff <base>..HEAD | grep -E '^[+-][^+-]' | grep -oE "[a-z]+:[a-z][a-z0-9_-]+|(CustomEvent|addEventListener|removeEventListener|dispatchEvent)\(['\"][A-Za-z0-9:_.-]+" | sort -u`;
+  for each name `<e>`, list every file that emits or handles it —
+  `git grep -lF '<e>' HEAD -- . ':!*.test.*' ':!*__tests__*' ':!e2e/*'` — and grep those files for the
+  outcome word(s) the diff's `-` lines name (e.g. `rescan`, `scan screen`):
+  `git grep -niE '<old outcome>' HEAD -- <those files>`. Every hit that still states the old outcome is the
+  finding. *Why: 210eac14 changed the `qrate:session-ended-409` outcome from the scan screen to the Kar
+  farewell in `menu/page.tsx`, while the emitters kept the old story —
+  `KarServiceBubble.tsx:509,657` ("rescan prompt"), `karServiceRequest.ts:8` ("routes to the rescan"),
+  `PayYourCheck.tsx:265` ("the same rescan signal") and its error text at `:268` ("Please rescan the QR
+  code").*
 
 ### Release trains
 

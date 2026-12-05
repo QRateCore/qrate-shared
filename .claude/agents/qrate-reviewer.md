@@ -86,7 +86,7 @@ that way: judge the diff on its own.
       `python3 -m pytest scripts/tests -q`. Instead of re-running you may accept the builder's
       exact command plus its full summary output, if it was run at the HEAD you are reviewing (check
       the sha they cite). For a diff that touches only files no test, build or CI step reads (the
-      `.claude/` gate files, docs), the CI stage result of the dev pipeline on the upstream tip counts,
+      `.claude/` gate files, the `.gitignore` lines sync_gate adds, docs), the CI stage result of the dev pipeline on the upstream tip counts,
       cited by pipeline execution id. A gate-only sync across repos must arrive with the builder's
       per-repo health list (latest dev run + E2E-Dev per repo; red repos left out with a reason —
       checklist A6); check it, and treat a missing list as P2. A repo with no test suite at all: say so
