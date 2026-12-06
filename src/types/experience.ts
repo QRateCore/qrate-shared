@@ -75,7 +75,20 @@ export interface TablePlacedOrder {
    * total_amount so cancelled items are excluded from the bill.
    */
   active_total?: number;
-  items?: Array<{ id?: string; name: string; quantity: number; price: number; patron_display_name?: string | null; item_status?: string }>;
+  /**
+   * Placed lines. `seat_label` / `seat_key` are set on a line the server rang for a seat placeholder
+   * ("Adult 2") — owner surfaces label such a line with its seat (owner `lineGuestName`).
+   */
+  items?: Array<{
+    id?: string;
+    name: string;
+    quantity: number;
+    price: number;
+    patron_display_name?: string | null;
+    seat_label?: string | null;
+    seat_key?: string | null;
+    item_status?: string;
+  }>;
 }
 
 /**
