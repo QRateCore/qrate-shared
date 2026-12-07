@@ -532,6 +532,14 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `KarServiceBubble.tsx:509,657` ("rescan prompt"), `karServiceRequest.ts:8` ("routes to the rescan"),
   `PayYourCheck.tsx:265` ("the same rescan signal") and its error text at `:268` ("Please rescan the QR
   code").*
+  **Widening (2026-12-07, Avi; from core 4f841a84):** a removed or reworded LOG line is an outcome too —
+  comments, tests and runbooks that quote it describe what the logs used to say. For each removed log
+  call, grep its literal text (up to the first `{`) —
+  `git diff <base>..HEAD -- . ':!*/tests/*' | grep -E '^-[^-].*(print|logger\.[a-z]+|log\.[a-z]+|console\.(log|warn|error))\(' | sed -E "s/.*\(f?[\"'\`]([^\"'\`{]{6,}).*/\1/" | sort -u`
+  then `git grep -nF '<text>' HEAD -- .` — and every hit that still says the old line is printed is the
+  finding (P3, as above). *Why: 4f841a84 replaced `print(f"REQUEST: {http_method} {path}")` with one
+  structured request-log line, while `routes/diner_orders.py:2171` and
+  `tests/test_diner_order_status_messaging.py:153` still said handler.py prints only `REQUEST: {method} {path}`.*
 - **D10 A webapp change to a control or flow a deployed canary drives ships with the canary change in the
   SAME release, and its commit names that canary commit and the push order** (2026-12-06, Avi;
   `canary-not-moved-with-webapp`; generalises D1, from STR-900). When a webapp diff changes what a
@@ -566,6 +574,28 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `seat_key` / `seatKey`. *Why: owner-mobile `attributeTable`
   (1c088a50) claimed a seat card by `clean(it.seat_label)` alone and owner web `lineGuestName` (a96f00eb)
   fell back to `item.seat_label` alone; both now require `seat_key` (c90191f6).*
+- **D12 A client that predicts whether core will gate an action uses core's own predicate (or asks core),
+  and never asks the user for less than core requires** (2026-12-07, Avi; `client-gate-prediction-drift`;
+  from core ed49268c ↔ owner aa570cfc). When core refuses an action unless a condition holds (a 4xx such as
+  `reason_required`, `approval_required`, `*_required`, `not_allowed`), every client that calls that route
+  either (a) decides the same condition with core's predicate — the same inputs and the same rule, e.g. a
+  shared helper or a field core returns (`can_void`, `needs_reason`) — or (b) lets core decide and handles
+  the refusal by asking for what is missing; and no client path sends the request without a field core
+  requires. A client with its own approximation of core's predicate, or a call site that omits a field core
+  now requires ⇒ **P1** when users hit the refusal on a live path, else **P2**. **Trigger (core side):**
+  new gate codes — `git diff <base>..HEAD -- backend layers ':!*/tests/*' | grep -noE "^\+[^+].*'(([a-z_]+_required)|approval_required|not_allowed)'"`;
+  for each, name the route it guards and grep every client checkout for its path —
+  `git -C <client> grep -nE '<route path fragment>' origin/main -- apps src packages ':!*.test.*' ':!*__tests__*'` —
+  and read each call: does it send the field, and is any local "will core refuse?" boolean the same rule
+  as core's? **Trigger (client side):** a client diff that adds a boolean deciding whether to ask the user
+  for something before a core call — `git diff <base>..HEAD -- apps src packages ':!*.test.*' ':!*__tests__*' | grep -nE '^\+[^+].*(function|const) [a-z][A-Za-z]*(Started|Reason|Approval|Void|Manager)\b'` —
+  find core's predicate for the same gate and compare inputs. *Why: core ed49268c (live at e7bf79b0)
+  made cancelling a started line a void — 400 `reason_required` without `{reason}` when
+  `item_display_status(item_status, prep_status, order_status, …) != 'ordered'`. Owner-mobile's
+  `ownerOrderService.cancelOrderItem` (`packages/owner-api/src/services/orders.ts`) PATCHed with no body and
+  `useDineInActions.cancelItem` asked for nothing, so every In-Kitchen/Ready cancel would 400; the fix
+  aa570cfc then predicted "started" with its own `lineIsStarted` (`line.group in in_kitchen|ready`), not
+  core's `item_display_status`.*
 
 ### Release trains
 
