@@ -90,8 +90,9 @@ that way: judge the diff on its own.
       cited by pipeline execution id. A gate-only sync across repos must arrive with the builder's
       per-repo health list (latest dev run + E2E-Dev per repo; red repos left out with a reason —
       checklist A6); check it, and treat a missing list as P2. Remind the builder of A6's "re-check each
-      tip right before its push": any repo whose `ls-remote` tip has moved since the list was taken needs
-      its new tip's dev run cited, or its CI green, before the push. A repo with no test suite at all: say so
+      tip right before its push": any repo whose `ls-remote` tip has moved since the list was taken, or
+      whose listed run was not yet finished (`InProgress` counts as moved even with CI green), needs its
+      tip's FINISHED `Succeeded` dev run cited before the push. A repo with no test suite at all: say so
       explicitly.
    b. **Any red test is a P1 BLOCK, whether or not this diff caused it.** "Pre-existing", "flaky",
       "unrelated" are not exceptions. Two exceptions only: (1) a diff whose purpose is fixing those reds,
@@ -130,7 +131,10 @@ that way: judge the diff on its own.
       report from a different run is not evidence. Check the output
       for `did not run` / `skipped`: in a `describe.serial` block an earlier failing test (often a
       pre-existing red in the same file) skips every later one, so the new tests never executed.
-      A new or edited spec that did not run is NOT VERIFIED, which is a P1 BLOCK.
+      A new or edited spec that did not run is NOT VERIFIED, which is a P1 BLOCK. A spec that needs
+      another repo's change (`[DEPLOY SECOND]`, or a named `<repo> <sha>`) counts only through a run of the
+      UNMODIFIED committed spec that started after that change's dev run `Succeeded` (checklist A6,
+      "Cross-repo E2E dependencies").
    e. **Canary specs/steps this diff adds or edits (qrate-canary) must have a green ON-DEMAND run**
       (checklist E6): an ECS `run-task` task id + `exitCode 0` + log stream, or a saved local
       transcript at the reviewed HEAD — of code that contains the change. `--list`, a scheduled run, or

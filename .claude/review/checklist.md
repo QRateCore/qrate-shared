@@ -52,7 +52,21 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   transcript of a run of THAT spec at the reviewed HEAD — the file path plus its `N passed` line — or
   the reviewer makes its own run at the reviewed HEAD. `--list` output, or an HTML report from a
   different run, does not count. (A6t's timing-budget allowance is for the UNIT full suite only; it never
-  turns a new or edited E2E spec that did not pass into evidence.) The verdict states
+  turns a new or edited E2E spec that did not pass into evidence.) **Cross-repo E2E dependencies**
+  (2026-12-06, Avi; `new-e2e-spec-never-run`, recurring; from waiter 776b5ca / a144459). A new or edited E2E
+  spec whose assertions need another repo's change (its commit says `[DEPLOY SECOND]` or names the
+  `<repo> <sha>` it needs) is evidenced only by a pass from AFTER that change reached dev. The brief names the
+  dependency's dev execution (id, `Succeeded`, `lastUpdateTime`, and a source sha that contains it:
+  `git merge-base --is-ancestor <dep sha> <run source sha>`) and a run of the spec that STARTED after that
+  time, from the committed spec unmodified (`git diff <run sha> <reviewed HEAD> -- <spec> <the fixtures and
+  helpers it imports>` is empty: no injected fields, no dropped assertions, no scratch copy). A run made
+  before the dependency was on dev (unless the committed spec itself route-mocks those reads), or of an
+  edited copy, is NOT RUN: **P1** under (d). If the dependency is not on dev yet, push it first and wait.
+  **Trigger:** `git diff --name-only --diff-filter=AM <base>..HEAD -- e2e/ | grep -E '\.spec\.ts$'` and
+  `git log --format=%B <base>..HEAD | grep -nE '\[DEPLOY SECOND\]|(qrate-)?(core|patron|waiter|owner|admin|canary|recommender) [0-9a-f]{7,40}'`;
+  both hit ⇒ in scope. *Why: 776b5ca's new `tablet-guest-pictures.spec.ts` had one committed run, RED at
+  step 3, because core 5b6c7054 reached dev only at 13:46 (run 3d3aa451); the "green" run was a modified,
+  since-deleted copy that injected `avatar_url` and dropped the core assertion.* The verdict states
   `Suite: full suite: N passed / M failed (<command>)` with M = 0, or M = only A6t reds, each listed and `E2E: last E2E-Dev: <run id> <result>`.
   *Why: 2026-11-12 a review passed an owner change on targeted vitest files while owner E2E-Dev had 40
   reds (34 pre-existing), and a pre-existing red in the same `describe.serial` spec aborted the new
@@ -71,16 +85,23 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   **Re-check each tip right before its push** (2026-12-05, Avi; `gate-sync-upstream-moved-ci-in-flight`,
   recurring). The health list is a snapshot; the pre-push rebase can land the gate commit on a tip nobody
   checked. Right before pushing each repo, re-run `git ls-remote origin refs/heads/<default>`; for any
-  repo whose default branch moved since the health list was taken, cite the new tip's dev run (execution
-  id + status, `list-pipeline-executions --pipeline-name qrate-cicd-<repo>-dev`) or wait for its CI to go
-  green (for webapps whose dev pipeline has no separate CI stage, the `Deploy-Dev/BuildTestDeploy` action
-  that runs the tests) before pushing. A repo with no dev pipeline only needs the moved range read for
+  repo whose default branch moved since the health list was taken, cite the new tip's FINISHED dev run
+  (execution id + `Succeeded`, `list-pipeline-executions --pipeline-name qrate-cicd-<repo>-dev`) before
+  pushing. **An unfinished run counts as a moved tip** (2026-12-06, Avi; same trap): a health-list or
+  re-check run whose status is `InProgress` or `Stopping` is unchecked even when its CI action is already
+  green, because a later stage (deploy, db-init, smoke, canary gate) can still fail it. Wait until the
+  WHOLE execution is `Succeeded` and cite it. A `Superseded` run counts only through the finished run that
+  superseded it, on a tip that contains the listed sha. `Failed` means the repo is red: leave it out (A6(b)).
+  A repo with no dev pipeline only needs the moved range read for
   `.claude/` changes. Check after push: `git rev-parse <pushed gate commit>~1` is the tip it landed on;
   any repo where that differs from the health-list sha must have its new tip's dev run cited in the
   builder's report. Pushing onto an unchecked moved tip that turns out red ⇒ **P2**. *Why: in the
   2026-12-05.2 round, qrate-core's base b27d142e still had CI running at brief time, and three repos moved
   between the health list and the push (online-webapp 17d71893→f5eaf72e, patron 10f164c5→de256a90,
-  waiter cff67ee5→73e7d59); patron and waiter had dev builds still in progress.*
+  waiter cff67ee5→73e7d59); patron and waiter had dev builds still in progress. In the 2026-12-05.3
+  round, core's gate commit 50926d9a landed on b54f1d96, whose run f521b56b had CI `Succeeded` at 14:42:51
+  while Deploy-Dev was still running; the push went at ~14:43 (its own run ed0058e2 started 14:43:08) and
+  f521b56b then `Failed` at 14:55 in the post-deploy step.*
 - **A6t Timing-budget reds under load** (2026-11-16, Avi; trap `full-suite-red-perf-budget-under-load`,
   recurring). A timing-budget test (a perf budget such as "renders in <200 ms", or a 5 s test timeout)
   that fails ONLY in a saturated full run is rerun ON ITS OWN at the same HEAD, on a machine that is not
@@ -114,8 +135,9 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
     occurrence — the repeat count above does not have to be reached. The fix is the app's global Testing
     Library `asyncUtilTimeout` in its `setupFiles` (and/or vitest `testTimeout` in `vitest.config.ts`),
     never a per-call value. The same keep/remove rules apply: keep one only for a call that genuinely
-    needs MORE than the global ceiling, with a comment saying why. Playwright E2E specs are out of scope
-    (per-call timeouts are normal there). **Trigger:**
+    needs MORE than the global ceiling, with a comment saying why (a per-call value BELOW the ceiling,
+    and a literal instead of a named constant, are governed by A8). Playwright E2E specs are out of scope
+    here (per-call timeouts are normal there). **Trigger:**
     `git diff <base>..HEAD -- '*.test.*' '*__tests__*' ':!e2e/*' | grep -nE '^\+[^+].*[{,] *timeout: *[0-9_]+'`;
     read each hit: a per-call async-util or test option whose comment or commit message names load, a
     full-suite run or flakiness is the finding. *Why: qrate-patron-webapp 21d86368 gave
@@ -148,6 +170,26 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   clip-less caption is shown "for as long as it takes to say" while `SimSpeaker.ts:148` moves on with no
   wait; 32af2f6 merged `probeOffUntilMs`'s comment onto the `probeFresh` line (`app_recs.h:100`), the second
   misplaced member comment in one change after `device_host.h`.*
+- **A8 Test timeouts are named constants and never undercut the app's global ceiling** (2026-12-06, Avi;
+  `per-file-timeout-instead-of-global`, recurring; from patron 2f80b245 / 9e0f5c26 → dev deploy 48d065bf at
+  b4918e6a). In a test file the diff adds or edits (unit, E2E or canary spec), a timeout on a `+` line is a
+  named constant (`const PAY_SHEET_TIMEOUT_MS = …`), not a literal: literal ⇒ **P3**. In a UNIT test, a
+  per-call `{ timeout }` (`waitFor`, `findBy*`, `expect.poll`) whose value is BELOW the app's global Testing
+  Library `asyncUtilTimeout` (patron: 8000 ms in `src/test/setup.ts`; Testing Library's default 1000 ms where
+  the app sets none) overrides and tightens that ceiling for that call. It is not allowed unless a comment on
+  that line or on its constant says why the call must give up sooner ⇒ **P2**. A diff that sets or raises the
+  global ceiling also sweeps the existing per-call values below it (each one now undercuts the ceiling it was
+  meant to raise): any left ⇒ **P2**. Values above the ceiling and load cures follow A6t. **Trigger:**
+  literals — `git diff -U0 <base>..HEAD -- '*.test.*' '*.spec.*' '*__tests__*' | grep -nE '^\+[^+].*[{,] *timeout: *[0-9][0-9_]*'`;
+  below the ceiling — read the ceiling with `git grep -nE 'asyncUtilTimeout: *[0-9_]+' HEAD`, then
+  `git diff -U0 <base>..HEAD -- '*.test.*' '*__tests__*' ':!e2e/*' | grep -nE '^\+[^+].*[{,] *timeout: *([0-9][0-9_]*|[A-Z][A-Z0-9_]*)'`
+  (resolve a constant with `git grep -nE '<NAME> *= *[0-9_]+' HEAD -- <file>`); a changed ceiling —
+  `git diff <base>..HEAD | grep -nE '^\+[^+].*asyncUtilTimeout: *[0-9_]+'`, and on a hit
+  `git grep -nE '[{,] *timeout: *[0-9][0-9_]*' HEAD -- '*.test.*' '*__tests__*' ':!e2e/*'`, comparing each
+  value to the new ceiling. *Why: 2f80b245 added literal `waitFor(…, { timeout: 5000 })` waits to the
+  settlement `pick()` helper; 9e0f5c26 set `asyncUtilTimeout: 8000` and left 43 per-call values below it,
+  among them `KarServiceBubble.electronicPay.test.tsx:63-64`, whose 5000 ms pick wait reddened dev deploy
+  48d065bf (at b4918e6a) until 9446890f removed them.*
 ## B. qrate-core — backend / schema / infra
 
 - **B1 CORS 3-file trap.** New HTTP method or CORS change ⇒ `Access-Control-Allow-Methods` updated in
@@ -308,16 +350,32 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   would now fail, and (b) prefix / attribute / regex selectors (`[data-testid^="…"]`, `[data-testid*="…"]`,
   `getByTestId(/…/)`) that would now ALSO match the new element and change a count or trip strict mode. Each
   hit is fixed in the same change, or **P1 BLOCK** (E2E-Dev goes red).
-- **C11 A local `karTestidContract` red is judged against the canary's ORIGIN manifest** (2026-11-29, Avi;
-  `local-sibling-canary-checkout-stale`). Patron `src/components/menu-layouts/kar/__tests__/karTestidContract.test.tsx`
+- **C11 A testid removal or rename waits for the canary's ORIGIN; a local `karTestidContract` red is judged
+  against that origin** (2026-11-29, Avi; `local-sibling-canary-checkout-stale`; hold-removals clause
+  2026-12-06, Avi; `testid-removed-before-canary`). **Hold removals:** a webapp diff that removes or renames a
+  testid (any spelling, as in C10) ships only once `qrate-canary`'s ORIGIN default branch no longer references
+  the old id. Exempt: references that only assert it ABSENT (manifest `enforcement: "absent"`,
+  `toHaveCount(0)`) or that branch on its presence (a `KAR_TRANSITION_IDS` RETIRING entry). A canary origin
+  that still drives or requires the old id ⇒ **P1**: land the canary change first (accepting both ids), then
+  the webapp. **Trigger:** removed ids —
+  `git diff <base>..HEAD -- . ':!*__tests__*' ':!*.test.*' ':!e2e/*' | grep -E '^-[^-]' | grep -iE 'test-?id|accessibilityIdentifier' | grep -oE '[a-z][a-z0-9]*(-[a-z0-9]+)+-?' | sort -u`;
+  drop each id still in HEAD's source (`git grep -qF '<id>' HEAD -- . ':!*__tests__*' ':!*.test.*' ':!e2e/*'`);
+  for each one left, `git -C <canary checkout> fetch origin main`, then
+  `git -C <canary checkout> grep -nF '<id>' origin/main -- src` and read each hit.
+  **The patron contract.** Patron `src/components/menu-layouts/kar/__tests__/karTestidContract.test.tsx`
   reads `../qrate-canary/src/contracts/kar-testids.json` from the SIBLING checkout, and the CodePipeline CI
-  stage skips it (patron-only clone). When it is red in the builder's or the reviewer's full run, re-run it
-  against `git -C ../qrate-canary show origin/main:src/contracts/kar-testids.json` (fast-forward the sibling,
-  or lay out a scratch dir as `<dir>/qrate-patron-webapp` + `<dir>/qrate-canary/src/contracts/kar-testids.json`).
+  stage skips it (patron-only clone). It must be green against the canary ORIGIN manifest before PASS. When it
+  is red in the builder's or the reviewer's full run, re-run it against
+  `git -C ../qrate-canary show origin/main:src/contracts/kar-testids.json` (fast-forward the sibling, or lay
+  out a scratch dir as `<dir>/qrate-patron-webapp` + `<dir>/qrate-canary/src/contracts/kar-testids.json`).
   Red against origin ⇒ a real contract break: A6 applies (**P1**). Green against origin and red only against a
   stale sibling ⇒ **P3**, not a BLOCK; the brief or review names the sibling's HEAD sha and its
   `git -C ../qrate-canary rev-list --count HEAD..origin/main`. *Why: at patron d2bff437 the contract had 5
-  reds only because the local qrate-canary (4ed7be0) was 140 commits behind origin (8d63e61: 150 passed).*
+  reds only because the local qrate-canary (4ed7be0) was 140 commits behind origin (8d63e61: 150 passed).
+  Patron 8a03aead (2026-11-30 23:26) removed `kar-covered-rate` while canary origin b0e6688 still listed it in
+  `kar-testids.json` (`enforcement: "source"`), so the contract was red against origin until canary 74286c5
+  (00:02). Exempt case: waiter 7328fa0 (2026-12-05) removed `blue-subline` while canary da5c2f7 still named
+  it, but only in a `toHaveCount(0)` and a comment.*
 - **C12 Behaviour that rests on a framework integration the unit tests stub is proven against the real
   integration** (2026-12-02, Avi; `test-models-framework-assumption`, from owner f1c81f9c and b5605e74 /
   95c2248d). When a fix or feature works only because of how the framework behaves at runtime — Next's
@@ -387,7 +445,7 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
 ## D. Cross-repo contracts
 
 - **D1 Serve/status state machine** (core + waiter + canary) changes together — `groupKeyForItem`,
-  "Enter in POS"/"Mark Served", serve testids. Canary follow-up required.
+  "Enter in POS"/"Mark Served", serve testids. Canary follow-up required (in the same release: D10).
 - **D2 Deploy order** stated: core `[DEPLOY FIRST]` → webapps `[DEPLOY SECOND]`. A webapp change that
   calls a new core route must not ship before core reaches the env.
 - **D3 WS `ServerMessage` union is closed** — a new message type needs both ends.
@@ -474,6 +532,26 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `KarServiceBubble.tsx:509,657` ("rescan prompt"), `karServiceRequest.ts:8` ("routes to the rescan"),
   `PayYourCheck.tsx:265` ("the same rescan signal") and its error text at `:268` ("Please rescan the QR
   code").*
+- **D10 A webapp change to a control or flow a deployed canary drives ships with the canary change in the
+  SAME release, and its commit names that canary commit and the push order** (2026-12-06, Avi;
+  `canary-not-moved-with-webapp`; generalises D1, from STR-900). When a webapp diff changes what a
+  canary-driven control does or which step a flow shows (a step skipped or added, a sheet that now opens
+  elsewhere, a tap that no longer advances state), the matching `qrate-canary` change lands in the same
+  release, and the webapp commit message names it (`canary <sha>`) and the push order: `push order: canary
+  then <app>` when the canary already accepts both flows, else `push order: <app> then canary`, with the canary
+  pushed in the same session. Canary would go red on the new flow and no canary commit exists ⇒ **P1**; canary
+  moved but the message does not name the commit and the order ⇒ **P2**. **Trigger:** for each changed source
+  file (`git diff --name-only <base>..HEAD -- src apps ':!*__tests__*' ':!*.test.*' ':!e2e/*'`), the testids it
+  renders at HEAD —
+  `git grep -ohE 'data-testid=[^a-z]{1,2}[a-z][a-z0-9]*-[a-z0-9-]*' HEAD -- <file> | sed -E 's/^data-testid=[^a-z]{1,2}//' | sort -u`
+  — and for each id `git -C <canary checkout> grep -lF '<id>' origin/main -- 'src/*.spec.ts' src/helpers/`.
+  Any hit means the diff touches a canary-driven surface: read whether it changes that control's effect or the
+  flow around it, and on yes check
+  `git log --format=%B <base>..HEAD | grep -nE 'canary [0-9a-f]{7,40}|push order'`. *Why: STR-900 (waiter
+  e3026b4) made "Enter in POS" a bookkeeping flag with no canary change and every serve canary went red for
+  ~17 h; patron 3fba687c (solo check skips "Settle the check") was committed 6 minutes after canary 74fc069, which
+  accepts both flows, but its message names neither the canary commit nor the order, so nothing tied the two
+  together for review or rollback.*
 
 ### Release trains
 
@@ -541,6 +619,21 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   *Why: 1c6653a ported kar-split to patron d3d7128d's v9 split (dev only); the prod row was paused live
   but `kar-split` stayed in `PROD_PROVEN` (code-ON) with no note there, and its `KNOWN_EXCEPTIONS` entry
   said the prod row "stays".*
+- **E9 Code that only a staging or prod row can reach is run there before the push, or that row is held**
+  (2026-12-06, Avi; `unrun-off-dev-branch-code-on-prod-row`, recurring; from kar-session-lifecycle
+  466504f..7a42e00). A canary diff that adds or changes a branch only a non-dev row executes (an
+  `ENVIRONMENT !== 'dev'` test, a flag derived from one such as `KSL_STRICT_CLOSE = ENVIRONMENT === 'dev'`, a
+  prod-only fixture path) needs one of: (a) one on-demand run IN that env of code containing the change (E6
+  evidence, with `CANARY_ENVIRONMENT=staging|prod`); or (b) that env's row held code-OFF (E8) or disabled —
+  and the commit message says which (`off-dev run: <task id>` or `<env> row held: <how>`). Forcing the dev
+  flag on dev is not evidence: the off-dev app differs. A live `DISABLED` alone is re-armed by a fleet
+  Resume (E8), so it counts only with the note. Missing ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- 'src/*.spec.ts' src/helpers/ | grep -nE '^\+[^+].*((CANARY_)?ENVIRONMENT|[eE]nv(ironment)?) *[!=]==? *.(dev|staging|prod)[^a-z]'`;
+  follow any flag a hit defines to its uses; for each changed spec, run E8's `PROD_PROVEN` / `ENABLED_ENVS`
+  grep for its key, and `git log --format=%B <base>..HEAD | grep -niE 'off-dev run|row held|code-OFF'`.
+  *Why: 466504f..7a42e00 made the strict J1 close-out dev-only and gave staging/prod a new tolerant branch
+  (two extra phones, no socket cut, one-reload allowance) that never ran there, while `kar-session-lifecycle`
+  stayed code-ON in `PROD_PROVEN`; three review rounds found it only by reading.*
 
 ## F. Firmware (qrate-table-device)
 
