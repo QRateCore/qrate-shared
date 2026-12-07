@@ -553,6 +553,20 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   accepts both flows, but its message names neither the canary commit nor the order, so nothing tied the two
   together for review or rollback.*
 
+- **D11 A line is put on a seat only while it still has that seat's `seat_key`** (2026-12-06, Avi;
+  `whole-table-seat-name-diverges-from-check`, recurring; from owner 1c088a50 → c90191f6). Any surface
+  that names, groups or bills an order line by `order_items.seat_label` also requires the line's
+  `seat_key` (or reads the seat's current label / taker from `table_seats`). When a phone takes a
+  placeholder seat, core (`table_claims.py`, the `to_table` step) moves that seat's other unclaimed lines
+  to the table by clearing `seat_key` and KEEPS the `seat_label` they were rung with; a rename through
+  `PUT /table-seats` likewise leaves old labels on lines. The waiter tablet keys seats by `seat_key`, so a
+  label-only reader draws a ghost "Adult 2" guest the waiter does not have. Missing ⇒ **P2**.
+  **Trigger:** `git diff <base>..HEAD -- . ':!*__tests__*' ':!*.test.*' ':!tests/*' ':!e2e/*' | grep -niE '^\+[^+].*seat_?label'`
+  (also catches a camel-cased `seatLabel` mapper); for each hit, read whether the same decision also tests
+  `seat_key` / `seatKey`. *Why: owner-mobile `attributeTable`
+  (1c088a50) claimed a seat card by `clean(it.seat_label)` alone and owner web `lineGuestName` (a96f00eb)
+  fell back to `item.seat_label` alone; both now require `seat_key` (c90191f6).*
+
 ### Release trains
 
 - **R1 Trains carry test de-flakes** (2026-11-16, Avi; trap `full-suite-red`). A train cut from a prod
