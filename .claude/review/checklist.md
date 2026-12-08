@@ -596,6 +596,45 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `useDineInActions.cancelItem` asked for nothing, so every In-Kitchen/Ready cancel would 400; the fix
   aa570cfc then predicted "started" with its own `lineIsStarted` (`line.group in in_kitchen|ready`), not
   core's `item_display_status`.*
+- **D13 Safety-filter tests use fixtures shaped like the REAL menu payload** (2026-12-08, Avi;
+  `choices-dish-allergen-fail-open` / `choices-dish-skips-base-allergens`; from patron 5a9fb08b and core
+  b04a9f68). A diff that changes diet or allergen filtering — patron `mosaicDiet.ts` / Kar filters
+  (`karFilters.ts`) and the vocab they import (`mosaicCanonicalVocab.ts`,
+  `lib/preferences/dietary-implied-allergens.ts`), core `routes/_choices_diet.py`, `routes/diner_menu.py`,
+  `routes/public.py`, `routes/dietary_constants.py` and the shared verdict they call
+  (`qrate_shared/dietary.py` `evaluate()`), recommender `filters/stage0.py` (Sage picks) — is
+  proven by fixtures shaped like what core actually serves, never a hand-simplified shape. At least:
+  (a) an add-ons group as the payload has it — `kind` null, `display_kind: 'addons'` (a fixture that sets
+  `kind: 'addons'` / `'modifier'` tests a shape that never arrives); (b) a choices / BYO / price-varies
+  dish carrying a BASE-RECIPE allergen on its own tags that NO option carries (the dish's tags are not the
+  union of its options); (c) options with empty or missing `dietary` / `allergens`. A missing shape, or a
+  fixture or comment that asserts a premise about real data ("the dish's tags are the union of its
+  options") with no evidence from real data ⇒ **P1**. **Trigger:**
+  `git diff --name-only <base>..HEAD | grep -E '(mosaicDiet|karFilters|mosaicCanonicalVocab|dietary-implied-allergens)\.ts$|routes/(_choices_diet|diner_menu|public|dietary_constants)\.py$|qrate_shared/dietary\.py$|filters/stage0\.py$'`,
+  then `git diff <base>..HEAD -- <those files> | grep -niE '^[+-][^+-].*(allergen|dietary|diet)'` (a
+  hit = the filter changed); then the hand-simplified markers in the tests of the same diff —
+  `git diff <base>..HEAD -- '*__tests__*' '*.test.*' '*/tests/*' 'tests/*' | grep -nE "^\+[^+].*([^_[:alnum:]'\"]['\"]?kind['\"]?[[:space:]]*[:=][[:space:]]*['\"][a-z_]+['\"]|[Uu]nion of)"` —
+  and read the fixtures at HEAD for (a), (b) and (c). *Why: 5a9fb08b exempted choices dishes from
+  dish-level allergen checks because its fixture's dish tags were "the union of its options" and its
+  add-ons groups set `kind: 'addons'`; on dev Anant, Chili-Garlic is tagged sesame + soy and Tikka
+  Masala dairy while their options carry no allergens, so an allergic diner saw them with no warning
+  (fixed in patron 660c4d92; core b04a9f68, whose fixture groups were all `'kind': 'modifier'`, had the
+  same leak, fixed in a725c544).*
+- **D14 A safety-filter change replays dev Anant's full menu at base and at HEAD** (2026-12-08, Avi;
+  same traps and commits as D13). Whenever D13's first two trigger steps hit, the commit message records
+  a replay of dev Anant's full menu (every dish, option and add-on, as `/diner/menu` and the public menu
+  serve it) through the filter at `<base>` and at HEAD, for each diet class and dietary token the
+  filter knows, and each allergen alone, and in diet + allergen pairs. It reports, per
+  combination, the dishes that became visible or hidden between base and HEAD. Any dish (or option) that
+  carries an allergen the diner holds — on its own tags or on an option the diner can still pick — and
+  is hidden at base but visible at HEAD ⇒ **P1**. A missing replay ⇒ **P1**, because the change is not
+  proven against real data. The reviewer re-runs at least one combination that holds an allergen.
+  **Trigger:** D13's first two steps; then `git log --format=%B <base>..HEAD | grep -niE 'replay'` — no
+  hit means no replay was recorded. *Why: none of patron 5a9fb08b / d69e3108 / 660c4d92 / 884e9d21 or core
+  b04a9f68 / a725c544 / 095b4c54 / 83830512 recorded a replay, so the leak was found only by a reviewer
+  reading dev data by hand. On 5a9fb08b, a replay for a sesame, soy or dairy diner would have listed
+  Chili-Garlic and Tikka Masala as newly visible: their allergens are on the dish's own tags and on none
+  of their options.*
 
 ### Release trains
 
