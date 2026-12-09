@@ -155,6 +155,16 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   step in `.claude/agents/qrate-reviewer.md` in the same version bump (grep both for the rule's key
   phrase, e.g. "only exception", "0 failed").
 
+- **A6db Real-Postgres evidence is a FRESH database at the reviewed HEAD, and every CI DB step** (2026-12-08,
+  Avi; `full-suite-red`, recurring; from the core by_guest review, 28f43140 → 7602c6d6). A DB-backed result
+  counts only if it ran against a NEWLY created database at the reviewed HEAD, after the final rebase. A run on
+  a long-lived local DB (real tables in `public` hide search_path and schema bugs) or from before the rebase
+  is not evidence. For qrate-core, a brief whose diff touches `backend/` cites the result of EVERY pytest step
+  in `schemaIntegrationScript` (`infrastructure-cdk-cicd/lib/cicd-core-pipeline-stack.ts`), not only the files
+  the diff touches, by running the block verbatim (only `set -e`→`set +e` and the host/port changed) and
+  giving each step's count. Missing ⇒ the reviewer runs it; a red step is **P1** under A6(b). *Why: a
+  pre-rebase "48 passed" for `test_owner_table_service_db.py` was 1 failed at HEAD, and a brief that listed only
+  the touched DB files missed a red `test_waiter_pin_signin_db.py` step.*
 - **A7 A comment or test title that states a behaviour matches the code** (2026-12-03, Avi;
   `comment-contradicts-code`, recurring; from owner c9aad69a and table-device 32af2f6). A comment, docstring
   or test title that the diff adds or edits and that states a behaviour (a duration or timing, which branch
@@ -261,9 +271,27 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `git -C <core checkout> show origin/main:<that stack> | grep -n "<file basename>"`; plus any buildspec in
   the repo itself (`git ls-files | grep -i buildspec`, then grep each). When no stack names the repo
   (qrate-drinks-webapp: its deployed pipeline has no stack source), read the deployed CodeBuild project's
-  buildspec (`aws codebuild batch-get-projects --names <project> --profile qrate --query 'projects[0].source.buildspec'`);
+  buildspec (`aws codebuild batch-get-projects --names <project> --profile qrate-breakglass --query 'projects[0].source.buildspec'`);
   a file that cannot be found is never read as "no hit". No hit in any of them means it is skipped in CI;
   then read the commit message(s) for (a) and (b).
+  **An EDITED DB harness must run in the DEPLOYED buildspec** (2026-12-08, Avi; `db-tests-skip-in-ci`,
+  recurring; from core e1f1607d). Applies to every existing test file the diff EDITS that hits the
+  `TEST_DATABASE_URL|_TEST_URL|_(DB|PG)_REQUIRED` grep above, not only new files. The stack source is not
+  evidence: the CI CodeBuild project runs the buildspec deployed with the cicd stack, which can lag the repo.
+  Check the deployed one. First list the CodeBuild projects the repo's dev pipeline runs:
+  `aws codepipeline get-pipeline --name qrate-cicd-<repo>-dev --profile qrate-breakglass --query
+  'pipeline.stages[].actions[].configuration.ProjectName' --output text` (core: `qrate-cicd-qrate-core-ci`;
+  recommender: `qrate-cicd-qrate-recommender-deploy-dev`; most webapps: `…-deploy-dev`). Then, for each named
+  project, `aws codebuild batch-get-projects --names <project> --profile qrate-breakglass --query
+  'projects[0].source.buildspec' --output text | grep -c <file basename>`. Also grep core's deployed
+  `qrate-cicd-qrate-core-ci` buildspec when core's stack runs this repo's DB tests (B11 above, e.g.
+  recommender `test_knowledge_tags_pg.py`). `AccessDenied` (the `qrate` profile), `None`, an empty buildspec
+  or `projectsNotFound` is UNRESOLVED, never a 0; resolve it or say so. Every resolved buildspec printing 0 ⇒
+  it does not run in CI today. A 0 is a **P2** unless the commit message names the local re-run command with its
+  result at the pushed sha AND who redeploys the cicd stack (or why the file stays out). *Why: e1f1607d edited
+  `test_pos_gate_schema.py`, `test_pos_links_integration.py` and `test_pos_live_guard_schema.py`; none is in
+  the deployed `qrate-cicd-qrate-core-ci` buildspec, and `test_waiter_pin_signin_db.py` /
+  `test_table_checks_db.py` are in the stack source but not deployed, so their reds went unseen.*
 - **B12 Import dedupe is count-aware** (2026-11-19, Avi; `import-dedup-drops-genuine-repeats`, recurring,
   from the bookkeeping-entries review). A bulk import that skips lines already saved must skip at most as
   many copies of a key as are ALREADY SAVED (a Counter, not a set), and must never dedupe lines within the
@@ -515,6 +543,18 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   refill drinker through `LEFT JOIN diner_profiles dp ON dp.id = l.diner_id` (from `orders.diner_id`), so a
   whole-table order of only a companion's drinks was spoken with the placer's name until 55352d01 stopped
   naming any table-session line.*
+  **Per-guest groupings and amounts too** (2026-12-08, Avi; `named-line-ignores-unattributed-orderers`,
+  recurring; from core c87d0d25 → b58850c5). The same rule covers any per-guest GROUPING or AMOUNT (Check "By
+  guest" rows, split shares, per-guest totals), not only a spoken or shown name. A phone's row is keyed by the
+  line's OWN patron id (`patron_session_id`) and is never mapped to a diner through `orders.diner_id`: a
+  multi-patron `scope:'table'` or first-order checkpoint order stores the PLACER there, with each line stamped
+  by its own patron. The fixture (unit AND DB-backed when one exists) includes a whole-table order whose lines
+  are only a companion's and asserts the companion keeps their own row and amount. Missing ⇒ **P1** (money
+  shown under the wrong guest). **Trigger:**
+  `git diff <base>..HEAD -- . ':!*/tests/*' ':!tests/*' ':!*.test.*' | grep -nE '^\+[^+].*(patron_session_id|patron_id)[^;]*diner_id|^\+[^+].*diner_id[^;]*(patron_session_id|patron_id)'`;
+  for each hit, read whether a patron id is mapped to a diner from the order. *Why: c87d0d25's
+  `_patron_diners` mapped Riya's patron id to Atanu's `orders.diner_id` when Atanu ordered her Dosa for the
+  table, so "Atanu Saha $27" showed and Riya had no row until b58850c5 keyed phones by patron id.*
 - **D9 A changed outcome of a cross-component contract rewrites the comments and copy that describe the old
   outcome** (2026-12-05, Avi; `stale-comment-after-contract-change`, recurring; from patron 210eac14). The
   in-app twin of D7: when a diff changes what an event, callback or shared signal LEADS TO (e.g. which
