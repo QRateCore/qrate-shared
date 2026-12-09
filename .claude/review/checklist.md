@@ -676,6 +676,32 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   Chili-Garlic and Tikka Masala as newly visible: their allergens are on the dish's own tags and on none
   of their options.*
 
+- **D15 Every canary spec that reaches a changed control moves with the release, not only the one you
+  thought of** (2026-12-08, Avi; `canary-not-moved-with-webapp`, recurring; extends D10; from patron
+  e7d92eaf + c391d723 → canary 12b54d2). When D10's read says a webapp diff alters what a control does, list
+  EVERY canary spec on the canary's ORIGIN default branch (or the named canary commit's tree when it is not
+  yet pushed) that reaches that control's testid(s), directly or through a helper it imports, and keep the
+  specs that have an `"env": "dev"` row in `infrastructure/canary-schedule-map.json` (map each row's
+  `project` to its `testMatch` file in `playwright.config.ts`). Each kept spec is either changed in the named
+  canary commit(s), or named in the release's commit trail as run green on demand against the new app rev
+  (E6 evidence; one sweep line listing the specs and "all green" is enough). One canary commit that moves
+  the spec you had in mind is not the release's canary change if other kept specs were never run.
+  Unaccounted kept spec ⇒ **P2**; one that reds on the new flow ⇒ **P1** (D10). **Trigger** (run in
+  `bash`: zsh does not word-split `$hits`), with `<ids>` = the testids of the controls whose effect changed
+  (D10's read) and `<C>` = the canary rev:
+  `hits=$(for id in <ids>; do git -C <canary> grep -lF -- "$id" <C> -- 'src/*.spec.ts' src/helpers/; done | sed "s|^<C>:||" | sort -u)`
+  then grow the helper set to a fixed point (helpers import helpers, e.g. `patron-actions-interface` →
+  `./patron-actions-kar`):
+  `hs=$(echo "$hits" | grep '^src/helpers/'); while :; do n=$( { echo "$hs"; for h in $hs; do git -C <canary> grep -lE "\./$(basename "$h" .ts)['\"]" <C> -- src/helpers/ | sed "s|^<C>:||"; done; } | grep . | sort -u); [ "$n" = "$hs" ] && break; hs=$n; done`
+  and list the specs:
+  `{ echo "$hits" | grep '\.spec\.ts$'; for h in $hs; do git -C <canary> grep -lE "helpers/$(basename "$h" .ts)['\"]" <C> -- 'src/*.spec.ts' | sed "s|^<C>:||"; done; } | sort -u`
+  and compare the kept list with `git -C <canary> diff --name-only <canary base>..<named canary sha(s)>` plus
+  the on-demand runs the trail names. *Why: patron e7d92eaf (one-screen order flow) named canary c60b6ad,
+  which moved only kar-table-share; the same grep for its changed controls (`order-now-btn`,
+  `m2-review-my-order`, `m2-view-table-cart`, `m2-dock-cart`) lists 81 specs, 53 with a dev row, among them
+  kar-multi (karmu-06), kar-cart-lines (karcl-07) and kar-cover-someone, which stayed red on dev until the
+  55-canary sweep in 12b54d2 found them (kar-dining and kar-hero reach `m2-dock-cart` only two helpers deep).*
+
 ### Release trains
 
 - **R1 Trains carry test de-flakes** (2026-11-16, Avi; trap `full-suite-red`). A train cut from a prod
@@ -757,6 +783,41 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   *Why: 466504f..7a42e00 made the strict J1 close-out dev-only and gave staging/prod a new tolerant branch
   (two extra phones, no socket cut, one-reload allowance) that never ran there, while `kar-session-lifecycle`
   stayed code-ON in `PROD_PROVEN`; three review rounds found it only by reading.*
+
+- **E10 A rewritten canary proven green on demand rewrites its own "red / unproven" notes in the same
+  commit** (2026-12-08, Avi; `stale-doc-after-contract-change`, recurring; E7's sibling for rewrites; from
+  canary c7c4d34 → ba9fa22). When a canary diff rewrites or ports a spec and the brief or message cites an
+  on-demand green run of it (E6), its `KNOWN_EXCEPTIONS` entry in `src/__tests__/schedule-coverage-guard.spec.ts`
+  and the spec's header comment are rewritten in the same commit to say what is now proven, when, and
+  against which app rev. A leftover "red on dev by design" / "written before it deployed" / "not yet proven"
+  line ⇒ **P2**: it tells the next reader to ignore that canary's real reds. **Trigger:** for each
+  `f` in `git diff --name-only <base>..HEAD -- 'src/*.spec.ts' ':!src/__tests__/'`, with
+  `k=$(basename "$f" | sed -E 's/(-pipeline)?\.spec\.ts$//')` (or the project key from `playwright.config.ts`
+  when they differ), run
+  `git grep -nE "^[[:space:]]*'$k':" HEAD -- src/__tests__/schedule-coverage-guard.spec.ts | grep -iE 'red on dev|by design|before (it|they) (deployed|shipped)|until then|not yet (proven|green|run)|never (passed|green|run)|unproven'`
+  and `git show HEAD:"$f" | sed -n '1,60p' | grep -niE` with the same pattern. Read each hit: a line that
+  records history ("was red from 11-30 until this port") is fine; one that states the spec is red or unproven
+  NOW is the finding. *Why: c7c4d34 rewrote kar-covered-dialog (kcd-11 leave detaches only that phone) and
+  ran it green on dev, but left both its `KNOWN_EXCEPTIONS` entry (guard :101) and its header (spec :37)
+  saying "written BEFORE they deployed: red on dev by design until then"; ba9fa22 fixed the entry a review
+  later, and the header still said it on origin at 12b54d2.*
+- **E11 A step-manifest change regenerates `build/pipeline-steps.json` and names the admin hand-sync
+  commit** (2026-12-08, Avi; `stale-step-manifest`, recurring; rubric S11). A canary diff that adds,
+  removes, renumbers or relabels a step in a `*_STEPS` manifest in `src/config.ts` (a) regenerates
+  `build/pipeline-steps.json` in the same commit (`npm run generate:pipeline-steps`; at HEAD that command
+  leaves `git diff --exit-code -- build/pipeline-steps.json` clean), and (b) names the qrate-admin-webapp
+  commit that copies that file byte-for-byte to `apps/admin/src/lib/canary/pipeline-steps.json`
+  (`admin <sha>` in the message, or in the brief when a rebase will re-sha it; that admin commit names the
+  canary commit). The sync Action is retired, so nothing else moves the System Health step lists. Either
+  missing ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- src/config.ts | grep -nE "^[+-][[:space:]]*\{ *id: *'[a-z0-9_-]+-[0-9]"` — any
+  hit; then `git diff --name-only <base>..HEAD -- build/pipeline-steps.json` (empty = not regenerated) and
+  `git log --format=%B <base>..HEAD | grep -nE 'admin [0-9a-f]{7,40}'` (empty = no hand-sync named). When
+  an admin sha is named,
+  `diff <(git show HEAD:build/pipeline-steps.json) <(git -C <admin> show <sha>:apps/admin/src/lib/canary/pipeline-steps.json)`
+  is empty. *Why: c7c4d34 renumbered kc4-05..10 and rewrote kc5-08 in `config.ts` with no regenerate and no
+  admin commit; ba9fa22 regenerated a review later, and admin 7954f1a hand-synced six drifted step lists
+  (kts-, ksy-, kc5-, kc4-, ksp-, kcd-) at canary 06f458a.*
 
 ## F. Firmware (qrate-table-device)
 
