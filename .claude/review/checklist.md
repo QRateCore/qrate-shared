@@ -27,6 +27,19 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   parallel session swept into the commit (shared git index). *Why: concurrent agents share one index.*
 - **A5 Error paths.** Swallowed exceptions, `catch {}` / bare `except:`, best-effort helpers whose
   failure is only `console.warn`-ed on a path that matters.
+- **A5q A lost best-effort hand-off has a retry path or an alarm, not just a log line** (2026-12-10, Avi;
+  `silent-best-effort`, recurring; from core e1b6c875 / 53f81956, the Uber→Clover review). A best-effort
+  enqueue, dispatch, relay or webhook call that the diff adds (or newly relies on), whose loss leaves
+  cross-system state stranded — an order never pushed to the POS, a POS ticket left for a cancelled order, a
+  payment or refund never relayed — must have a **retry path** (a sweep that finds the stranded rows, or a
+  raise so the queue redelivers) or an **EMF metric with an alarm**. An `ERROR`/`WARN` log line alone ⇒
+  **P3**. Also check the redelivery really retries: a raise AFTER the state change committed (the retry then
+  finds nothing to do) is not a retry path. **Trigger:**
+  `git diff <base>..HEAD -- . ':!*tests*' ':!*test_*' | grep -nE "^\+.*(_log\(['\"](ERROR|WARN)|logger\.(error|warning|exception)|console\.(error|warn)|print\(f?['\"](ERROR|WARN))"`
+  and read each hit: is it the failure branch of a send/enqueue/relay? If so, name the sweep or the alarm.
+  *Why: e1b6c875 `_dispatch_pos` (`ubereats_processor.py:513`) only logged `pos_dispatch_failed` for both
+  `push_order` (the Uber order never reached Clover) and `cancel_order` (the ticket stayed on Clover for food
+  nobody collects); two review passes each found one of them.*
 - **A6 The WHOLE suite is green — not just the touched files** (2026-11-12, Avi: "the reviewer should be
   checking that all tests are always green"). Before PASS, all four hold (reviewer procedure step 6):
   (a) the repo's FULL unit/CI suite + typecheck — the same commands its pipeline CI stage runs (owner
@@ -310,6 +323,24 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   routes a value into one); for each writer, run
   `git diff <base>..HEAD -- '*tests*' | grep -nE '^\+.*(add_dietary_tags|bulk_update_dietary_tags|_sync_tag_array_to_food_tags)'`
   on the core diff of the same batch — no hit means it is not shown.
+- **B14 A sweep or replay that re-sends a non-idempotent queued side effect waits out redelivery and is
+  capped** (2026-12-10, Avi; `reenqueue-on-non-idempotent-push`, recurring; from core b5eb0d24, fixed in
+  1556057e). Applies to any code the diff adds that re-enqueues or re-sends work another path already sent —
+  a backstop sweep, a webhook-replay branch, a re-dispatch on retry — when the consumer is NOT idempotent
+  (a Clover/POS order push, a payment capture, a notification). (a) The re-send window opens only after the
+  queue's FULL redelivery span: `visibilityTimeout × maxReceiveCount + the consumer Lambda's timeout` (read
+  them from the CDK stack, e.g. `pos-kitchenhub-stack.ts` outbound queue 120 s × 3 + client 60 s = 7 min).
+  (b) It is **capped per item**: a one-shot window exactly one schedule tick wide, or a persisted attempt
+  count — never "every tick while the row is missing", which turns one stuck push into a ticket per minute.
+  (c) A replay branch never re-sends while the first send may still be in flight. Missing (a) or (b) ⇒
+  **P2**; (c) ⇒ **P2**. Not needed once the consumer is provably idempotent (a claim/lease that turns a
+  second send into a no-op), cited by file:line. **Trigger:**
+  `git diff <base>..HEAD -- . ':!*tests*' ':!*test_*' | grep -nE "^\+.*(INTERVAL '[0-9]+ (second|minute)s?'|send_message\(|_dispatch[A-Za-z_]*\(|\b(re)?push_order\b)"`,
+  then for each re-send read its window against the consumer queue's settings. *Why: b5eb0d24's
+  `UNPUSHED_SQL` re-sent Uber orders with no push row once they were 3 minutes old
+  (`ubereats_processor.py:1172`), inside the outbound queue's ~7-minute redelivery span
+  (`pos-kitchenhub-stack.ts:212,215`), every minute for 30 minutes — while the Clover push re-sends a `sent`
+  row — so one slow push could put many tickets in the kitchen.*
 
 ## C. Webapps (owner / admin / patron / waiter / wine / landing)
 
