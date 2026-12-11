@@ -733,6 +733,23 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   kar-multi (karmu-06), kar-cart-lines (karcl-07) and kar-cover-someone, which stayed red on dev until the
   55-canary sweep in 12b54d2 found them (kar-dining and kar-hero reach `m2-dock-cart` only two helpers deep).*
 
+- **D16 A webapp call to a core route matches that route's auth AND its error body, for every actor the
+  flow allows** (2026-12-11, Avi; `cross-repo-handler-contract`, recurring; from patron in-room abandon →
+  core 01706c05). For every core route a webapp diff adds a call to, changes the call of, or starts
+  branching on: (a) read the route's auth predicate in `handler.py` (`verify_diner_request` = Cognito
+  only; `guest_auth.verify_diner_or_guest_request` = guest cookie too; owner / staff checks) and confirm it
+  admits EVERY actor type that reaches that call in the flow (guest, signed-in diner, staff). A guest-first
+  flow needs a core route test driving the route with a guest identity. (b) A client branch on
+  `err.code === '<x>'` (or any body field) needs the route to emit exactly that field on that status
+  (grep the route's handler and its error helper), and the client's test must feed the exact body core
+  returns through the real fetch wrapper, not a mock of the wrapper. A flow actor the route rejects, or a
+  branch on a field core never sends ⇒ **P1** when the flow is the default path for that actor (it fails
+  silently), else **P2**. *Why: in-room guests check out with only the `qrate_guest` cookie (in_room.py
+  B3), but the abandon cancel called `POST /diner/orders/{id}/cancel`, which was Cognito-only — a silent
+  401, so the next checkout resumed the OLD order and amount; and the "call the front desk" notice keyed on
+  `code: 'in_room_prepaid'`, which that route never sent. Every test mocked `cancelOrder` itself, so both
+  passed review once.*
+
 ### Release trains
 
 - **R1 Trains carry test de-flakes** (2026-11-16, Avi; trap `full-suite-red`). A train cut from a prod
