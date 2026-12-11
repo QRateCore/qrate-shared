@@ -213,6 +213,21 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   settlement `pick()` helper; 9e0f5c26 set `asyncUtilTimeout: 8000` and left 43 per-call values below it,
   among them `KarServiceBubble.electronicPay.test.tsx:63-64`, whose 5000 ms pick wait reddened dev deploy
   48d065bf (at b4918e6a) until 9446890f removed them.*
+- **A9 A retried call whose first attempt may have landed is tracked as outcome-unknown, not as not-done**
+  (2026-12-10, Avi; `retry-outcome-unknown-not-tracked`; from canary 469d53d, the Sage door). When the diff
+  retries (or re-runs as a fresh attempt) a NON-idempotent call — a POST/PUT with no idempotency key or
+  client id the server dedupes on — after a 5xx, a 429 on a write, a timeout or a network error, the failed
+  attempt may already have taken effect. The retry path must record it as **outcome unknown**: count it
+  against every cap and budget the success path counts (orders per run, writes per minute), and reconcile it
+  (read back whether it landed; clean it up in teardown). Treating it as "nothing happened" — a counter or
+  `push` that runs only after a 2xx — ⇒ **P2**. Not needed when the server provably dedupes the retry
+  (idempotency key / client id, cited by file:line). **Trigger:**
+  `git diff <base>..HEAD -- . ':!*tests*' ':!*test_*' ':!*__tests__*' | grep -nE "^\+.*(status *(>=|>) *(499|500)|status *>= *300|=== *429|isTransient|retr(y|ies)|ETIMEDOUT|AbortError|timed? ?out)"`,
+  then for each retried call name its method and idempotency, and where the failed attempt is counted and
+  reconciled. *Why: 469d53d made a 429/5xx on the puck's `POST /table-devices/me/order` and its confirm
+  `…/turn` (`sage-puck.ts:263,277`) a retried `SageDoorFault`, but `orders.push` (`sage-door.ts:78`) runs only
+  on success and the per-run cap (`sage-door.ts:54`) counts only `orders` — so a confirm turn that placed the
+  order before its 5xx was neither capped nor cleaned up.*
 ## B. qrate-core — backend / schema / infra
 
 - **B1 CORS 3-file trap.** New HTTP method or CORS change ⇒ `Access-Control-Allow-Methods` updated in
@@ -341,6 +356,49 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   (`ubereats_processor.py:1172`), inside the outbound queue's ~7-minute redelivery span
   (`pos-kitchenhub-stack.ts:212,215`), every minute for 30 minutes — while the Clover push re-sends a `sent`
   row — so one slow push could put many tickets in the kitchen.*
+
+- **B15 Fixture provisioning isolates each fixture and creates the accounts first** (2026-12-10, Avi;
+  `fixture-provision-one-failure-stops-all`; from core canary-bootstrap 1c7e592a, fixed in 528b6057; applies
+  equally to qrate-canary setup scripts). A provisioner the diff adds or changes that creates several
+  fixtures (restaurants, tables, devices, menus) and the accounts that use them must (a) create the accounts
+  BEFORE any fixture write, and (b) run each fixture in its OWN try/except, collecting the error under that
+  fixture's name and carrying on, so the result reports success or failure PER FIXTURE (e.g.
+  `fixture_errors: {name: error}`). One try around the whole loop, or a loop body with no try, lets the first
+  failure stop every later fixture and every account ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- . ':!*tests*' ':!*test_*' ':!*__tests__*' | grep -nE '^\+[[:space:]]*for [A-Za-z_, ]+ in [A-Za-z_.]*(FIXTURE|fixture|SEED|seed)[A-Za-z_]*|^\+.*for \((const|let) [^)]* of [A-Za-z_.]*(FIXTURE|fixture|SEED|seed)'`,
+  then read each loop: is its body in a per-item try that records the item's error, and are the account
+  calls (`_provision_cognito_user`, `admin_create_user`, …) before it? *Why: 1c7e592a looped
+  `for … in FUZZ_FIXTURES` (`handler.py:5124`) with no per-fixture try and created the 5 accounts after the
+  loop (`:5136`); one fixture's `CheckViolation` (fuzz-online's live-tickets write) rolled back and skipped
+  Fuzz Online, Fuzz POS and all 5 accounts, reported as one `fuzz_error`.*
+- **B16 A scoping guard acts only when EVERY target it names is in its allow-list** (2026-12-10, Avi;
+  `scoping-guard-any-match-acts`; from core chaos a89acd3d / b1e7b263, fixed in 528b6057 / 4c05acd2). A guard
+  that limits an action to allowed targets (the chaos plan's restaurants, a fuzz/test fixture list, a
+  canary allow-list, a migration's restaurant scope) collects EVERY restaurant id the request names — path
+  (any segment, not only a `restaurants/{id}` position), path and query params, JSON body — and treats any id
+  NOT in the allow-list as foreign: it does not act. An any-overlap test (`ids & allow`, `.intersection`,
+  `.some(…)`, `any(…)`) lets a mixed request (one allowed id plus a foreign one) through ⇒ **P1**. **Trigger:**
+  `git diff <base>..HEAD -- . ':!*tests*' ':!*test_*' ':!*__tests__*' | grep -nE "^\+.*([])a-z_'] & [a-z_(]|\.intersection\(|isdisjoint\(|\.some\(|\bany\()"`,
+  then read each hit that decides whether to act on a target: it must be a subset test (`ids <= allow`,
+  `not (ids - allow)`, `.every(…)`), with a test that sends one allowed and one foreign id and asserts no
+  action. *Why: a89acd3d's `qrate_chaos` faulted a tagged request when
+  `ids & plan['restaurants']` was non-empty (`lambda_entry.py:72`), so a request naming a plan restaurant and
+  a real one was faulted; 4c05acd2 also had to treat a non-plan UUID in ANY path segment as foreign
+  (`/diner/cocktail-catalog/<id>`).*
+- **B17 A new real-DB CI step is cited as rerun at the exact commit being pushed** (2026-12-10, Avi;
+  `db-step-evidence-stale-sha`, recurring with A6db; from the core D5 review round 3, 1c7e592a..4c05acd2).
+  A diff that adds a schema-integration or real-Postgres step to a pipeline (core
+  `infrastructure-cdk-cicd/lib/cicd-core-pipeline-stack.ts` `schemaIntegrationScript`, or any CI buildspec)
+  or a new DB-backed test file it runs must cite that step's command and pass count from a rerun at the
+  sha being pushed: in the brief as the reviewed HEAD sha (after the final rebase — a commit message cannot
+  name its own sha, so it says "at this commit" with the count). A run "at the previous commit <sha>", at a
+  pre-rebase sha or on a long-lived DB (A6db) is not evidence ⇒ **P2**, and the reviewer runs the step
+  itself; a red step ⇒ **P1** (A6). **Trigger:**
+  `git diff <base>..HEAD -- infrastructure-cdk-cicd/ '*buildspec*' | grep -nE '^\+.*pytest'` — any hit; then
+  `git log --format=%B <base>..HEAD | grep -niE 'previous commit|at [0-9a-f]{7,40}|passed'` and compare each
+  cited sha with HEAD. *Why: 4c05acd2 wired `test_fuzz_fixtures_db.py` into the schema-integration script
+  (`cicd-core-pipeline-stack.ts:469`) citing "Local run at the previous commit c15440c3 … 5 passed", not a run
+  at the pushed commit; round 3 had to rerun it.*
 
 ## C. Webapps (owner / admin / patron / waiter / wine / landing)
 
@@ -750,6 +808,21 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `code: 'in_room_prepaid'`, which that route never sent. Every test mocked `cancelOrder` itself, so both
   passed review once.*
 
+- **D17 An "undoable" claim and its per-plan cap count the undo ops of EVERY step** (2026-12-10, Avi;
+  `undoable-claim-exceeds-restore-cap`; from qrate-copilot 7f3e05b, fixed in 1c75595, test
+  `test_restore_cap_counts_every_step`). Any preview, confirm text or flag that tells the owner a plan can be
+  undone, and any per-plan cap that protects that promise, counts the undo ops of EVERY step in the plan —
+  every tool's items, plus one op per single-value step (`settings.set_tax_rate`, …) — against
+  `MAX_RESTORE_OPS` (qrate-copilot `src/deny_list.py`), not just one tool's items. A cap that filters on one
+  `tool_id`, or a preview that says "undoable" while the total can exceed the restore limit ⇒ **P2**, with a
+  test that builds a mixed plan of exactly `MAX_RESTORE_OPS` + 1 ops across two tools and asserts it is
+  refused (or not called undoable). **Trigger:**
+  `git diff <base>..HEAD -- . ':!tests/*' | grep -nE '^\+.*(MAX_RESTORE_OPS|_PER_PLAN|undoable|[Uu]ndo)'`,
+  then read each cap's sum: does it iterate every step, or only steps of one `tool_id`? *Why: 7f3e05b capped
+  only `menu.adjust_prices` items (`owner_ops_executor.py:1577-1580`); 100 repriced dishes plus
+  `settings.set_tax_rate` = 101 ops, so the preview said undoable and Restore then failed
+  `snapshot_size_exceeded`.*
+
 ### Release trains
 
 - **R1 Trains carry test de-flakes** (2026-11-16, Avi; trap `full-suite-red`). A train cut from a prod
@@ -866,6 +939,47 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   is empty. *Why: c7c4d34 renumbered kc4-05..10 and rewrote kc5-08 in `config.ts` with no regenerate and no
   admin commit; ba9fa22 regenerated a review later, and admin 7954f1a hand-synced six drifted step lists
   (kts-, ksy-, kc5-, kc4-, ksp-, kcd-) at canary 06f458a.*
+- **E12 A crawler deny rule counts only if its unit test uses the app's REAL testids and labels, read from
+  source** (2026-12-10, Avi; `crawler-deny-invented-ids`; from canary 31fc559 (reviewed as aee17e2) and
+  2efca4e, fixed in 2efca4e / 35f9e4f). A fuzz/crawler deny-list rule the diff adds or relies on (placing,
+  paying, sending, leaving, closing) has a unit test whose ids and labels are copied from the app's source
+  at its origin default branch — the control's `data-testid`, its rendered label, AND every testid nested
+  inside it (a click on a child span is a click on the CTA). An id or label in the test that the app does
+  not render (`kar-x`, "Place order") proves nothing ⇒ **P1**: a leak lets the crawler place real dev
+  orders. **Trigger:** `git diff <base>..HEAD -- fuzz/ src/__tests__/ | grep -nE "^\+.*(DENY|deny|denied\()"` —
+  any hit; then, in `bash`,
+  `git show HEAD:src/__tests__/fuzz-ui.spec.ts | grep -E "denied\(.*\.toBe\(true\)" | grep -oE "denied\('[^']+'" | sed "s/denied('//;s/'//" | sort -u | while read id; do git -C <patron> grep -qF -- "$id" origin/main -- src || echo "NOT IN APP: $id"; done`
+  (a templated id like `kar-filter-allergen-${a}` is checked by its prefix), and for each denied control
+  read its JSX for nested testids (`git -C <patron> grep -n 'data-testid' origin/main -- <component>`) and
+  confirm each child is asserted denied. *Why: 31fc559's only placing assertion was
+  `denied('kar-x', 'Place order')` (`fuzz-ui.spec.ts:143`) — neither exists in the patron — and the first live
+  crawls placed six dev orders through `kar-comp-order-now` and `order-now-btn`; 2efca4e's test then used
+  `order-now-btn` but not its child `cart-cta-amount` (`KarCartFooter.tsx:114`), and run 4 placed an order by
+  clicking that "$16.00" span.*
+- **E13 A cleanup or "nothing left behind" check reads state BEFORE the teardown that hides it, and an
+  unreadable read fails** (2026-12-10, Avi; `cleanup-read-after-teardown`, recurring with rubric S5; from
+  canary 1cc0627, reviewed in 31fc559 / aee17e2, fixed in 2efca4e). In any canary, fuzz or E2E cleanup the diff
+  adds or edits, an assertion that nothing was left (no orders placed, no rows created, no session open)
+  reads that state BEFORE any close, archive, delete or session end that removes it from the read path
+  (closing a table archives its orders out of `table-activity`). The read's failure (non-200, throw, parse
+  error) is a cleanup FAILURE, never an empty result: `.catch(() => null)` then `?? []` reports "clean" when
+  nothing was read. Either ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- . ':!src/__tests__/*' | grep -nE "^\+.*(close[A-Z][A-Za-z]*Session\(|closeTable\(|endSession\(|archive[A-Za-z]*\()"`,
+  then read the lines after each hit for a state read that comes AFTER it, and that read's error handling.
+  *Why: 1cc0627's crawl cleanup called `closeTableSession` (`run.ts:150`) and then read `table-activity`
+  (`:152-154`) with `.catch(() => null)` and `?? []`; the close had archived the six orders the crawl placed,
+  so it printed "nothing placed" — a check that could never fail.*
+- **E14 A dedup'd findings registry reopens a finding marked fixed when it recurs** (2026-12-10, Avi;
+  `dedup-registry-masks-finding-class`; from canary 18d2cf3, fixed for the crawler in 50a16cb). A findings
+  registry that skips a signature it already knows (fuzz `findings.jsonl` readers, any "known issues" list)
+  must treat a signature whose LATEST record is closed — `fixedIn` a product commit, or triaged `harness` —
+  as NOT known: a re-hit is appended as new, untriaged, with `reopens`, and logged. Skipping it as known
+  hides a regression of a fixed bug ⇒ **P2**. **Trigger:** in `bash`,
+  `for f in $(git grep -lE '(known|seen)\.(add|has)\([^)]*signature' HEAD -- 'fuzz/*.ts' 'src/*.ts' ':!src/__tests__/*' | sed 's|^HEAD:||'); do echo "$f fixedIn=$(git grep -c fixedIn HEAD -- "$f" | sed 's/.*://')"; done`
+  — a registry reader with no `fixedIn` (empty count) is the finding; read the others for the reopen.
+  *Why: 18d2cf3's readers (`fuzz/ui/findings.ts`, `fuzz/walker/findings.ts`) put every non-harness record,
+  fixed ones included, into `known`, so SO-19 (fixed in patron 25f3576a) could recur unseen; 50a16cb fixed
+  the crawler, and `fuzz/walker/findings.ts` still has no `fixedIn` (`:95-96`).*
 
 ## F. Firmware (qrate-table-device)
 
@@ -1022,3 +1136,17 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   gate's own bytecode cannot be swept up by `git add -A`. *Why: the 2026-12-03.1 (C13) waiter gate commit
   `063d8d7` (later amended to the pushed `9d8604b`) added a tracked 72 KB
   `.claude/review/__pycache__/qrate_review.cpython-311.pyc`, and ~15 repos had no ignore for it.*
+- **G18 A gate sync that moves a repo up more than one `GATE_VERSION` names every skipped version and its
+  rules** (2026-12-11, Avi; `gate-sync-skipped-versions-unnamed`, recurring — third time, D15/E10/E11). In
+  every repo a gate sync reaches, if the repo's old `GATE_VERSION` is not the version just below the new one,
+  the commit message names EACH version in between and the rule ids it added (e.g. "catch-up: also lands
+  2026-12-09.1 (D15, E10, E11)"), so the repo's history says which rules it gained. Unnamed skipped version ⇒
+  **P1** (a message amend before push; it cannot be fixed after). **Trigger:** per repo, old and new from
+  `git diff <base>..HEAD -- .claude/review/qrate_review.py | grep -E '^[-+]GATE_VERSION'`; the full version
+  list from qrate-canary, which carries every version:
+  `git -C <qrate-canary> log -p --format= origin/main -- .claude/review/qrate_review.py | grep -oE '^\+GATE_VERSION = "[^"]+"' | grep -oE '[0-9]{4}-[0-9.-]+' | sort -uV`
+  (plus the new one); then for each version strictly between old and new,
+  `git log --format=%B <base>..HEAD | grep -cF '<version>'` — 0 is the finding. *Why: waiter c12d929
+  (2026-12-08.2 → 2026-12-10.1) first went up without listing 2026-12-09.1 (fixed by amend before push), and
+  the same trigger finds pushed syncs that never named theirs: owner 5f9cd319 (2026-12-03.4 → 2026-12-06.1,
+  12-05.1/.2/.3 unnamed), landing 61f6d6b, customer-service 6cd7284, admin f8a8841.*
