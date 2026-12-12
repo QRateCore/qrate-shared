@@ -64,10 +64,9 @@ export default function MobileItemModifierPicker({
   // Sides authoring was removed from the row UI in 2026-05; only the
   // Recommendations section remains. The sides arrays + selection mode +
   // related candidate filters/handlers were pruned at the same time.
-  const recommendations: ModifierEntry[] = ((parent.recommendations ?? []) as ModifierEntry[]).map((r) => ({
-    ...r,
-    price_override: r.price_override ?? 0,
-  }));
+  // Kept exactly as read: a NULL price_override (no price of its own) is
+  // re-sent as NULL, never turned into 0 (owner ruling 2026-12-12).
+  const recommendations: ModifierEntry[] = (parent.recommendations ?? []) as ModifierEntry[];
 
   const [recommendationsPickerOpen, setRecommendationsPickerOpen] = useState(false);
   const [recommendationsSearch, setRecommendationsSearch] = useState('');
@@ -133,6 +132,8 @@ export default function MobileItemModifierPicker({
 
   function updateRecommendationPrice(id: string, raw: string) {
     const trimmed = raw.trim();
+    // A blank box on an entry with no price of its own is not an edit.
+    if (trimmed === '' && recommendations.find((r) => r.menu_item_id === id)?.price_override == null) return;
     const val = trimmed === '' ? 0 : parseFloat(trimmed);
     const safe = Number.isNaN(val) ? 0 : val;
     emit({
@@ -177,7 +178,7 @@ export default function MobileItemModifierPicker({
                     <input
                       className="modifier-card-price-input"
                       type="number"
-                      defaultValue={rec.price_override ?? 0}
+                      defaultValue={rec.price_override ?? ''}
                       aria-label="Recommendation price"
                       min="0"
                       step="0.01"

@@ -580,7 +580,8 @@ export interface AddonEntry {
   id?: string;
   menu_item_id: string;
   name: string;
-  price_override: number;
+  /** null = the add-on's normal price (owner ruling 2026-12-12; 0 = FREE). Re-send exactly as read. */
+  price_override: number | null;
   thumbnail_url?: string | null;
   status: 'suggested' | 'approved';
   suggestion_source: 'ai' | 'manual';

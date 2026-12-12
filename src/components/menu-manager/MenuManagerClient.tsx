@@ -2572,7 +2572,8 @@ export default function MenuManagerClient({ service, restaurantId, initialItems,
           return {
             menu_item_id: a.menu_item_id,
             name: a.name,
-            price_override: a.price_override ?? 0,
+            // NULL = the add-on's normal price; never coerced to 0 (= FREE).
+            price_override: a.price_override ?? null,
             thumbnail_url: a.thumbnail_url ?? null,
             status: 'approved' as const,
             suggestion_source: 'manual' as const,
@@ -2585,10 +2586,8 @@ export default function MenuManagerClient({ service, restaurantId, initialItems,
           if (i.id !== parentId) return i;
           return {
             ...i,
-            recommendations: payload.recommendations.map((r) => ({
-              ...r,
-              price_override: r.price_override ?? 0,
-            })),
+            // Sent back exactly as read: NULL stays NULL (owner ruling 2026-12-12).
+            recommendations: payload.recommendations,
             ...(mergedAddons !== undefined ? { addons: mergedAddons } : {}),
           };
         }),
@@ -2601,10 +2600,7 @@ export default function MenuManagerClient({ service, restaurantId, initialItems,
         // Sides authoring was removed from this code path in 2026-05 —
         // only recommendations + addons flow through here now.
         await service.updateItemModifiers(parentId, {
-          recommendations: payload.recommendations.map((r) => ({
-            ...r,
-            price_override: r.price_override ?? 0,
-          })),
+          recommendations: payload.recommendations,
           ...(mergedAddons !== undefined ? { addons: mergedAddons } : {}),
         });
       } catch {
