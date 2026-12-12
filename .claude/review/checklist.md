@@ -823,6 +823,24 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `settings.set_tax_rate` = 101 ops, so the preview said undoable and Restore then failed
   `snapshot_size_exceeded`.*
 
+- **D18 An external id is normalised by the SAME function on both sides of a lookup** (2026-12-12, Avi;
+  `id-normalisation-mismatch`; from qrate-core 29cebd8a, fixed in f535004b, test
+  `test_option_rows_carry_the_restaurants_own_grouping_id`). When code builds a set, dict, SQL `ANY(...)`
+  list or cache key from a normalised form of an id that comes from outside (Uber, Clover, DoorDash,
+  Stripe, a webhook, a device, a URL) — `.lower()`, `.upper()`, `.strip()`, `str(uuid.UUID(...))`,
+  `toLowerCase()`, `trim()` — the id it later looks up goes through the SAME named normaliser (one helper,
+  called on both sides), not an inline copy and not the raw value. A raw or differently normalised lookup
+  key ⇒ **P2** (**P1** when a miss silently drops money, an order, an allergy or a POS link), with a test
+  that feeds the external id in a non-canonical form the partner can send (upper-case, braced, no
+  hyphens, padded) and asserts the lookup still hits. Use a test value that the normaliser actually
+  changes (a uuid of only digits survives `.upper()`/`.lower()` unchanged, so the test proves nothing).
+  **Trigger:**
+  `git diff <base>..HEAD -- . ':!**/tests/*' ':!**/__tests__/*' ':!**/*.test.*' | grep -nE '^\+.*(\.lower\(\)|\.upper\(\)|\.strip\(\)|uuid\.UUID\(|toLowerCase\(\)|toUpperCase\(\)|\.trim\(\))'`,
+  then for each hit that feeds a set/dict/query/key, find where the same id is looked up and check it
+  calls the same helper. *Why: 29cebd8a built the restaurant's own-groupings set from
+  `str(uuid.UUID(str(g)))` but stamped the option with `str(g_id)`, so an Uber group id echoed upper-case,
+  braced or without hyphens missed the lookup and the order line lost its grouping link silently.*
+
 ### Release trains
 
 - **R1 Trains carry test de-flakes** (2026-11-16, Avi; trap `full-suite-red`). A train cut from a prod
