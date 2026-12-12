@@ -1006,6 +1006,57 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   *Why: 18d2cf3's readers (`fuzz/ui/findings.ts`, `fuzz/walker/findings.ts`) put every non-harness record,
   fixed ones included, into `known`, so SO-19 (fixed in patron 25f3576a) could recur unseen; 50a16cb fixed
   the crawler, and `fuzz/walker/findings.ts` still has no `fixedIn` (`:95-96`).*
+- **E15 Evidence a canary doc or commit message cites is durable: a task id or a sha with its result, never a
+  scratch file** (2026-12-12, Avi; `ephemeral-evidence-pointer`, recurring; from canary f8f620d and b1d04ed,
+  fixed in 1aa24a8). A run, control or mutation result that a `docs/canaries/*.md` line or a commit message
+  cites as evidence names something that still exists next month: an ECS task id (32 hex) with the image sha
+  and its `N passed` / exit code, or a commit sha with its `N passed` line. A scratchpad, `/tmp` or
+  `/private/tmp` path, or a bare `run-*.log` name, points at a file that a reboot or the hourly disk-guard
+  deletes, so nobody can check it later ⇒ **P3**. (A brief may still cite a transcript path for E6; the
+  committed record may not.) **Trigger:**
+  `git diff <base>..HEAD -- docs/canaries/ | grep -nE '^\+.*(scratchpad|/private/tmp|/tmp/|[A-Za-z0-9_-]+\.log\b)'`
+  and `git log --format=%B <base>..HEAD | grep -nE '(scratchpad|/private/tmp|/tmp/|[A-Za-z0-9_-]+\.log\b)'`;
+  read each hit: one cited as evidence for a result is the finding (a line that only says where a harness
+  script lived is not evidence). *Why: f8f620d cited `run-tle-7.log` (`tablet-line-edit-not-in-pos.md:68`)
+  and b1d04ed cited `run-car-1.log`, `run-cbg-3.log`, `run-cirl-2.log` (`check-adjustments-roundtrip.md:29`,
+  `check-by-guest-parity.md:31`, `check-includes-ready-lines.md:31`), all bare scratchpad files; 1aa24a8
+  replaced them with Fargate task ids on image b1d04ed.*
+- **E16 A split or share canary uses a pool that does NOT divide evenly by the number of shares, and asserts
+  the parts sum to the pool** (2026-12-12, Avi; `fixture-removes-tested-dimension`, recurring — E5 applied to
+  money; from canary b1d04ed, fixed in 1aa24a8). A canary that asserts money divided across guests or shares
+  (a table pool, split equally, per-guest share, split by item or seat) picks a pool whose minor units leave a
+  remainder over the number of shares (1100 over 3, not 1500 over 2), asserts that precondition in code
+  (`expect(poolMinor % n, 'FIXTURE GAP: …').not.toBe(0)`), and asserts that the shares plus the remainder
+  equal the pool, wherever the remainder goes. With an even pool every rounding rule gives the same answer,
+  so a floor/ceil/lost-cent bug cannot turn it red ⇒ **P2**. **Trigger:**
+  `for f in $(git diff --name-only <base>..HEAD -- 'src/*.spec.ts' ':!src/__tests__/'); do git show HEAD:"$f" | grep -qiE 'split equally|table[ _-]?share|share_minor|pool_minor|per guest|split_?(by|line)|split[ _-](line|check|even|the bill)|equal checks|[0-9N] ways' && echo "$f"; done`
+  — for each file printed, `git show HEAD:"$f" | grep -nE '%[[:space:]]*[0-9A-Za-z_.]+.*(\.not\.toBe\(0\)|!==?[[:space:]]*0)'`
+  (no output = no asserted uneven pool: the finding) and
+  `git show HEAD:"$f" | grep -nE '(odd|remainder|leftover|the rest)'` (read for the parts-sum-to-pool
+  assertion; none = the finding). *Why: b1d04ed's check-by-guest-parity split Sage Chicken Pilaf ($15 =
+  1500) over 2 guests, remainder 0, so its `table - 2 * share` term was always 0 and the tablet / owner /
+  phone rounding was never compared; 1aa24a8 moved to Sage Lentil Dal ($11) over 3 (1100 = 3 × 366 + 2),
+  added the `% 3 … not.toBe(0)` precondition (spec :96) and the odd-cents sum (:193-194), and the new cbg-05
+  went red on a real waiter rounding bug.*
+- **E17 A step renumber or move updates every mention of the old step id in the same diff** (2026-12-12,
+  Avi; `comment-contradicts-code`, recurring; E11's sibling for prose; from canary 1aa24a8, fixed in
+  204c022). When a canary diff renumbers steps (a step inserted or removed shifts the ones after it) or moves
+  an assertion to another step, every assertion message, comment, test title, `journey`, doc line
+  (`docs/canaries/<key>.md`), `KNOWN_EXCEPTIONS` entry and `coverage/journeys.yaml` note that names an old
+  step id or number, or a group range that the shift changed (`01-04` → `01-05`), is updated in the same
+  diff. A leftover sends the person triaging a red to the wrong step ⇒ **P3**. **Trigger:** the renumbered
+  steps, from the manifest diff:
+  `git diff <base>..HEAD -- src/config.ts | grep -oE "^[-+][[:space:]]*\{ *id: *'[a-z0-9_]+-[0-9]{2}-[a-z0-9-]+'" | sed -E "s/^([-+]).*'([a-z0-9_]+)-([0-9]{2})-([a-z0-9-]+)'/\1 \2 \3 \4/" | awk '{k=$2" "$4; if($1=="-")o[k]=$3; else n[k]=$3} END{for(k in o) if((k in n) && o[k]!=n[k]) print k, o[k], n[k]}'`
+  prints `<prefix> <slug> <old> <new>` per shifted step. For each prefix, with N = its old numbers plus the
+  number just before the first shifted one (a range end), run
+  `git show HEAD:<spec> | grep -nE "(^|[^0-9a-z])(<prefix>-)?(<N joined by |>)([^0-9]|$)" | grep -vE "\[<prefix>-[0-9]{2}\]|'<prefix>-[0-9]{2}-|test\('<prefix>-"`
+  and the same grep on `docs/canaries/<key>.md` and the key's `KNOWN_EXCEPTIONS` entry; read each hit, and
+  one that still means the old step is the finding. For a MOVED assertion (its `[<prefix>-NN]` tag changes
+  in the diff), grep the old step's `id` line in `src/config.ts`, its `test(` title and its doc line for the
+  moved subject (e.g. `split`). *Why: 1aa24a8 inserted kpcs-05 (05-07 → 06-08) but left
+  `kar-phone-cart-send-pipeline.spec.ts:370` "01-04, before groups 05/06/07" and `:618-619` "Same worker as
+  01-04 … 05 still proves core's 409", and moved the split-line assertion from cbg-03 to cbg-05 while
+  cbg-03's `journey` (`config.ts:1460`) still claimed it; 204c022 fixed all three.*
 
 ## F. Firmware (qrate-table-device)
 
