@@ -1176,3 +1176,20 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   (2026-12-08.2 → 2026-12-10.1) first went up without listing 2026-12-09.1 (fixed by amend before push), and
   the same trigger finds pushed syncs that never named theirs: owner 5f9cd319 (2026-12-03.4 → 2026-12-06.1,
   12-05.1/.2/.3 unnamed), landing 61f6d6b, customer-service 6cd7284, admin f8a8841.*
+- **G19 An App-Doc behaviour change bumps `DOC_VERSION`, `DOC_UPDATED` and the CHANGELOG in the same change**
+  (2026-12-12, Avi; `app-doc-version-not-bumped`, from the owner f376199d review). Any change to an owner-facing
+  in-app doc's procedures, capabilities or knowledge — qrate-owner-webapp `apps/owner/src/app/owner/app-doc/manifest.ts`
+  or `execution.ts`, and the same pair in any other repo that ships an `app-doc/` with a `DOC_VERSION` — must,
+  in the same diff, raise `DOC_VERSION` in that `app-doc/page.tsx`, set `DOC_UPDATED` to the date of the change
+  (it may already hold that date from an earlier same-day bump), and add a CHANGELOG line for the new version.
+  This is broader than G9 (which fires only when a control moves): a new selector, step, intent or gating
+  sentence is a behaviour change too. Any of the three missing ⇒ **P3**. Check the new number against
+  `origin/main` as in G13. **Trigger:** `git diff --name-only <base>..HEAD | grep -E '(^|/)app-doc/(manifest|execution)\.ts$'`
+  — for each hit's `<dir>/app-doc/page.tsx`:
+  (1) `git diff <base>..HEAD -- <dir>/app-doc/page.tsx | grep -E "^\+const DOC_VERSION = '"` — no output is the
+  finding; (2) `git show HEAD:<dir>/app-doc/page.tsx | grep -E "^const DOC_UPDATED = '"` must carry the
+  change's date (`git log -1 --format=%cs HEAD`, ±1 day for time zone); (3)
+  `git diff <base>..HEAD -- <dir>/app-doc/page.tsx | grep -E '^\+ \*   [0-9]{4}-[0-9]{2}-[0-9]{2} · v<new DOC_VERSION> · '`
+  — no output is the finding. *Why: owner f376199d added the Import window's Delete (four new
+  `bk-import-row-delete*` selectors, a new step, intents and gating) in `execution.ts` + `manifest.ts` with no
+  `DOC_VERSION` bump or CHANGELOG line, so the manual's stamp no longer said what it described.*
