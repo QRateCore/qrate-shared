@@ -929,11 +929,19 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   leaves `git diff --exit-code -- build/pipeline-steps.json` clean), and (b) names the qrate-admin-webapp
   commit that copies that file byte-for-byte to `apps/admin/src/lib/canary/pipeline-steps.json`
   (`admin <sha>` in the message, or in the brief when a rebase will re-sha it; that admin commit names the
-  canary commit). The sync Action is retired, so nothing else moves the System Health step lists. Either
-  missing ⇒ **P2**. **Trigger:**
+  canary commit). The sync Action is retired, so nothing else moves the System Health step lists.
+  **The one alternative to (b)** (2026-12-12, Avi; `stale-step-manifest`, recurring): when the canary has
+  NO System Health tab yet (its pipeline id is not an `id:` in admin `origin/main`
+  `apps/admin/src/app/system-health/_shared/canary-shared.tsx` `CANARIES`), the commit message may instead
+  say `admin-sync deferred until tab: <reason or ticket>`. That defers the copy on the record; it is not
+  allowed for a canary that HAS a tab (its list would render stale). Either (a) or (b)-or-deferral missing ⇒
+  **P2**. **Trigger:**
   `git diff <base>..HEAD -- src/config.ts | grep -nE "^[+-][[:space:]]*\{ *id: *'[a-z0-9_-]+-[0-9]"` — any
   hit; then `git diff --name-only <base>..HEAD -- build/pipeline-steps.json` (empty = not regenerated) and
-  `git log --format=%B <base>..HEAD | grep -nE 'admin [0-9a-f]{7,40}'` (empty = no hand-sync named). When
+  `git log --format=%B <base>..HEAD | grep -nE 'admin [0-9a-f]{7,40}|admin-sync deferred until tab: [^ ]'`
+  (empty = neither a hand-sync nor a deferral named). A deferral needs
+  `git -C <admin> show origin/main:apps/admin/src/app/system-health/_shared/canary-shared.tsx | grep -cE "id: *'<pipeline>'"`
+  to print 0; anything else ⇒ the deferral is not allowed (P2). When
   an admin sha is named,
   `diff <(git show HEAD:build/pipeline-steps.json) <(git -C <admin> show <sha>:apps/admin/src/lib/canary/pipeline-steps.json)`
   is empty. *Why: c7c4d34 renumbered kc4-05..10 and rewrote kc5-08 in `config.ts` with no regenerate and no
