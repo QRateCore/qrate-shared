@@ -185,6 +185,20 @@ interface EditModalProps {
     onPicked: (thumbnailUrl: string) => void;
   }) => ReactNode;
   /**
+   * Optional render-prop for a SUGGESTED photo shown in the empty image box
+   * (owner Photo suggestions, 2026-12-12). Called only while the item has no
+   * photo of its own and nothing is uploading; return null for "no
+   * suggestion" and the usual empty placeholder shows. The slot renders the
+   * faded preview and its own Accept / choices affordances, and calls
+   * `onPicked(url)` once a suggested photo is put on the dish so the box
+   * shows it as the real photo at once. An own photo always wins.
+   */
+  imageSuggestionSlot?: (handlers: {
+    itemId: string;
+    itemName: string;
+    onPicked: (thumbnailUrl: string) => void;
+  }) => ReactNode;
+  /**
    * Optional render-prop slot for an in-place image gallery panel that
    * takes over the right-side tab content area when the owner clicks
    * the "Choose from Gallery" button below the image. Differs from
@@ -1032,7 +1046,7 @@ function withStored<T extends string>(list: readonly T[], stored: string | null 
   return stored && !list.includes(stored as T) ? [...list, stored as T] : [...list];
 }
 
-export default function EditModal({ item, restaurantId, menus, allItems, ownerFoodCategories, onClose, onComplete, onSavingChange, onNavigateToMenu, getMenuHref, onDishAddonsChange, isNewItem = false, forceAddon = false, modifierTypeName = null, forceDish = false, onOpenPosLink, posLinkStatus, posLinkName, posLinkPrice, posSellable, preselectedDishIds, onSaveNewItem, dietaryTagService, onCreateLabel, customAllergens, customDietary, allergenDefaults, dietaryDefaults, heatLabels, sweetnessLabels, onSweetnessUpdate, onHeatSpiceUpdate, imageLibrarySlot, galleryPanelSlot, groupingsSlot, pairingsSlot, recipeSlot, placementsOverlapSlot, menuIncludesSlot, groupingsCount, displayMode = 'modal', onItemUpdate, onEnrichItem, descriptionSource, descriptionReviewed, onAcceptDescription, onCloneRequest, cloneMode = false, cloneSourceName, sourceItemId, onCloneSave, shell = 'classic' }: EditModalProps) {
+export default function EditModal({ item, restaurantId, menus, allItems, ownerFoodCategories, onClose, onComplete, onSavingChange, onNavigateToMenu, getMenuHref, onDishAddonsChange, isNewItem = false, forceAddon = false, modifierTypeName = null, forceDish = false, onOpenPosLink, posLinkStatus, posLinkName, posLinkPrice, posSellable, preselectedDishIds, onSaveNewItem, dietaryTagService, onCreateLabel, customAllergens, customDietary, allergenDefaults, dietaryDefaults, heatLabels, sweetnessLabels, onSweetnessUpdate, onHeatSpiceUpdate, imageLibrarySlot, imageSuggestionSlot, galleryPanelSlot, groupingsSlot, pairingsSlot, recipeSlot, placementsOverlapSlot, menuIncludesSlot, groupingsCount, displayMode = 'modal', onItemUpdate, onEnrichItem, descriptionSource, descriptionReviewed, onAcceptDescription, onCloneRequest, cloneMode = false, cloneSourceName, sourceItemId, onCloneSave, shell = 'classic' }: EditModalProps) {
   const v5 = shell === 'v5';
   const isInline = displayMode === 'inline';
   const activeHeatLabels: string[] = (heatLabels && heatLabels.length > 0)
@@ -2707,18 +2721,23 @@ export default function EditModal({ item, restaurantId, menus, allItems, ownerFo
       : itemScopeLine(placementsCount);
 
   // ── Item image panel — shared by the dish and add-on Basics layouts ───────
+  const suggestedImage = !thumbnail && !imgBusy && !isNewItem && imageSuggestionSlot
+    ? imageSuggestionSlot({ itemId: item.id, itemName: name, onPicked: (url) => setThumbnail(url) })
+    : null;
   const imagePanel = (
     <div data-testid="item-image-panel" className="w-full flex flex-col gap-2">
       <div
         data-testid="edit-thumbnail"
         className={`w-full aspect-square rounded-ctl overflow-hidden flex items-center justify-center relative ${
-          thumbnail ? '' : 'bg-surface2 border-2 border-dashed border-line'
+          thumbnail || suggestedImage ? '' : 'bg-surface2 border-2 border-dashed border-line'
         }`}
       >
         {imgBusy ? (
           <span className="text-xs text-ink-soft text-center p-3">{imgBusyLabel[imgBusy]}</span>
         ) : thumbnail ? (
           <img src={thumbnail} alt="" className="w-full h-full object-cover" />
+        ) : suggestedImage ? (
+          suggestedImage
         ) : (
           <div className="text-center text-ink-faint">
             <Images size={26} className="mx-auto mb-1" aria-hidden="true" />
