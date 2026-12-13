@@ -1209,6 +1209,52 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `kar-phone-cart-send-pipeline.spec.ts:370` "01-04, before groups 05/06/07" and `:618-619` "Same worker as
   01-04 … 05 still proves core's 409", and moved the split-line assertion from cbg-03 to cbg-05 while
   cbg-03's `journey` (`config.ts:1460`) still claimed it; 204c022 fixed all three.*
+- **E18 A cleanup that asserts a teardown result still runs every remaining teardown step before it fails**
+  (2026-12-13, Avi; `cleanup-assert-aborts-teardown`, PROMOTE from the canary 3827697 → afb77dc review;
+  E2's and E13's sibling for ordering). In any canary, fuzz or E2E cleanup the diff adds or edits
+  (`async function cleanup*/teardown*`, `afterAll`, `afterEach`), a check on one teardown step (void,
+  cancel, refund, delete) must not abort the steps after it: record the miss (`let miss = ''`, an
+  `errors[]`), run every remaining cancel / close / reset / delete and its read-back, then fail ONCE at the
+  end with the recorded message. A teardown call's own throw is caught and recorded the same way. Likewise a
+  flag that tells a later teardown "X is already done" (`ids.refunded`, `cleaned`) is set only AFTER X is
+  read back, never on a 200 alone. An `expect(` or `throw` that can fire before a later teardown call in the
+  same cleanup block ⇒ **P2**: one missed void leaves the tables open, the session live and the shared
+  fixture dirty for every canary that runs next. **Trigger:** in `bash`,
+  `for f in $(git diff --name-only <base>..HEAD -- 'src/*.ts' 'fuzz/*.ts' 'e2e/*.ts' ':!src/__tests__/*'); do git show HEAD:"$f" | awk -v F="$f" '!d && /(async function (cleanup|teardown)[A-Za-z]*\(|\.after(All|Each)\()/ {d=gsub(/\{/,"{")-gsub(/\}/,"}"); if (d<0) d=0; n=0; next} d {L[++n]=$0; N[n]=NR; d+=gsub(/\{/,"{")-gsub(/\}/,"}"); if (d<=0) {l=0; for (i=1;i<=n;i++) if (L[i] ~ /(close|cancel|reset|delete|void|archive|ack)[A-Z][A-Za-z]*\(|end[A-Z][A-Za-z]*Session\(|.DELETE./) l=i; for (i=1;i<l;i++) if (L[i] ~ /(^|[^.A-Za-z])(expect\(|throw )/ && L[i] !~ /^[[:space:]]*(\/\/|\*)/) print F":"N[i]":"L[i]; d=0}}'; done`
+  prints each `expect(` / `throw` that comes before the block's last teardown call; read each hit (one
+  inside a `try` whose `catch` records and continues is fine). For a teardown flag, grep the spec for the
+  flag's assignments (`git show HEAD:<spec> | grep -nE '<flag> *= *true'`) and confirm each sits after the
+  read-back that proves it. *Why: 3827697's wv13 `cleanupAndAssert` asserted the void-open result
+  (`waiter-v13-table-actions-pipeline.spec.ts:460-461`) before cancelling the order and closing tables
+  shared with waiter-v14-billing, so a void miss left both tables open; and ocur-07 set `ids.refunded`
+  (which makes `afterAll` confirm `refunded_elsewhere: true`) on a 200 before Clover showed no money held.
+  afb77dc records the void miss and rethrows it after the read-backs, and sets the flag only after
+  `heldCents === 0`.*
+- **E19 A deferral note that names a canary WITH a System Health tab counts as no deferral** (2026-12-13,
+  Avi; `stale-step-manifest`, recurring; rubric S11; tightens E11). When a canary diff changes what a
+  canary's System Health tab shows — a step id or label (E11), or the behaviour its qrate-admin-webapp
+  `canary-shared.tsx` description states — and that canary has a tab (its pipeline id is an `id:` in admin
+  `origin/main` `apps/admin/src/app/system-health/_shared/canary-shared.tsx` `CANARIES`), the admin
+  hand-sync (`apps/admin/src/lib/canary/pipeline-steps.json` byte-for-byte, and the description) ships in the
+  SAME release: the message names `admin <sha>` for it (or the brief does, when a rebase will re-sha it). A
+  free-form note ("admin-sync deferred", "to be hand-synced by the coordinator", "out of this task's scope",
+  "follow-up") does not satisfy E11 for a tabbed canary; only E11's exact `admin-sync deferred until tab:` is
+  a deferral, and only for a canary with NO tab. A deferral for a tabbed canary ⇒ **P2** (as E11): nothing
+  else moves the dashboard, so its step list and description go stale silently. **Trigger:**
+  `note=$(git log --format=%B <base>..HEAD | awk -v RS= 'tolower($0) ~ /admin[- ]?sync|system health|canary-shared|pipeline-steps\.json/ && tolower($0) ~ /defer|later|follow[- ]?up|out of (this|scope)|coordinator|to be (hand-)?synced|todo/'); printf '%s\n' "$note"`
+  — prints each message paragraph that defers an admin sync; a non-empty note is in scope. Then list the canaries
+  it covers. (1) Every tab id the note names, in `bash`:
+  `git -C <admin> show origin/main:apps/admin/src/app/system-health/_shared/canary-shared.tsx | grep -oE "^  \{ id: '[a-z0-9_-]+'" | grep -oE "'[^']+'" | tr -d "'" | while read k; do printf '%s' "$note" | grep -qE "(^|[^a-z0-9_-])$k([^a-z0-9_-]|$)" && echo "$k"; done`
+  (2) the owner of every step E11's trigger hits:
+  `git show HEAD:build/pipeline-steps.json | jq -r --arg s <step id> 'to_entries[] | select(any(.value[]; .id == $s)) | .key'`,
+  then `git -C <admin> show origin/main:apps/admin/src/app/system-health/_shared/canary-shared.tsx | grep -cE "stepsKey: '<KEY>'"`.
+  A canary from (1) or a non-zero count from (2) has a tab: the note is not a deferral for it, and
+  no `admin <sha>` that syncs it, in the message or brief, is the finding. *Why: 3827697
+  relabelled woi-10 and changed what wine-order-integrity asserts; afb77dc's message said "admin-sync
+  deferred … woi-10 label; wine-order-integrity has a System Health tab … to be hand-synced by the
+  coordinator", so the tab showed the old label until admin 1d6cc49 (an unrelated Uber Eats sync) and the old
+  description ("woi-10 pins the current menu_id contract … does not stamp a source menu") until admin 55b9832
+  / 0ac5b37 the next day.*
 
 ## F. Firmware (qrate-table-device)
 
