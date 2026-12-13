@@ -96,8 +96,9 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   (e.g. `1169 passed (11.5s), exit=0`). A brief whose suite quote has neither a failed/error count nor the
   exit code is not evidence: the reviewer runs the suite itself, and the incomplete quote is **P2** (the red
   it hid, if any, is P1 under (b)). **Trigger:** on the brief's quoted suite text,
-  `printf '%s\n' "<suite quote>" | grep -cE '[0-9]+ (failed|errors?)|exit(=| code:? *)[0-9]+'` — 0 is the
-  finding; on a run, `<suite command> > <out> 2>&1; echo "exit=$?"`, then
+  `printf '%s\n' "<suite quote>" | grep -ciE '[0-9]+ (failed|errors?)|exit[ _]?(code|status)?[ =:]*[0-9]+'` — 0
+  is the finding (any spelling of the exit code counts, in any case: `exit=0`, `exit 0`, `(exit 0)`,
+  `exit: 0`, `exit code 0`, `Exit code 0`, `exitCode 0`, `exit_code=0`, `exit status 0`, `EXIT=0`); on a run, `<suite command> > <out> 2>&1; echo "exit=$?"`, then
   `sed 's/\x1b\[[0-9;]*[A-Za-z]//g' <out> | grep -nE '^[[:space:]]*[1-9][0-9]* (failed|errors?|interrupted)\b|[^0-9][1-9][0-9]* (failed|errors?)[,| ]'`
   — any output, or `exit` ≠ 0, is red. *Why: 0dac7ff's brief reported the canary unit project as
   "1169 passed" — the last line — while the run ended `2 failed` (canary-tables.spec.ts:49 and the
@@ -1691,6 +1692,23 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   operational step, a message that was never amended), the control is a scratch commit that reproduces the
   compliant case, as for a hypothetical motivating case. A trigger that also hits its own fix will
   false-positive on correct code: no control, or a control that hits ⇒ **P2**.
+  **The control covers every input the trigger reads, and sits next to its hit** (2026-12-13, Avi;
+  `checklist-trigger-false-positive`; from the 2026-12-13.5 round 1). A trigger that reads something other
+  than a commit — a brief line, a runner summary, a log, a commit message — is ALSO run on a known-good
+  input of that kind (an honest green summary such as `1169 passed (11.5s), exit=0`, a compliant brief line,
+  a compliant message), even when a fix commit exists. In the commit message every rule paragraph that
+  records a motivating hit also records, right after it, at least one control per trigger, written
+  `known-good: <command> on <input> -> <no hit>` (older messages say "negative control" or "-> no output";
+  the trigger accepts those too, and `(no hit)` in parentheses, never a bare "no hit"). Missing ⇒ **P2**, as above. **Trigger:** per rule paragraph of the
+  message (bash):
+  `git log --format=%B <base>..HEAD | awk '/^- /{if(b!="")print b; b=$0; next} /^[^ ]/{if(b!="")print b; b=""; next} b!=""{b=b" "$0} END{if(b!="")print b}' | grep -E '^- [A-G][0-9]+' | while IFS= read -r b; do h=$(printf '%s' "$b" | grep -oE '\(hit[,;)]' | wc -l); k=$(printf '%s' "$b" | grep -oiE 'known-good|negative control|-> no output|\(no hit\)' | wc -l); [ "$h" -ge 1 ] && [ "$k" -eq 0 ] && printf '%s\n' "${b:0:60} hits=$h controls=$k"; done`
+  — each printed paragraph is the finding; with several triggers in one paragraph, the reviewer also reads
+  that each trigger has its own control (one grep cannot pair them). *Why: in 2026-12-13.5 round 1 the A6(a)
+  brief trigger `grep -cE '[0-9]+ (failed|errors?)'` was recorded only with its motivating hit ("1169
+  passed" -> 0); no green summary was tried, and the rule flagged every honest green brief (reviewer P3). A
+  brief rule has no fix commit, so "run it on the fix" alone did not reach it; the fix (canary 098aa68)
+  recorded "Known-good negative controls (must NOT fire)" next to the hit. Dry-run: a scratch message with
+  only round 1's A6(a) brief-check paragraph prints it (hits=1 controls=0); canary 098aa68 prints nothing.*
   **Run grep triggers against `origin/main` too** (same date and source). A trigger that greps code is also
   run against the target repos' `origin/main`, and the message shows that it matches each form the
   construct takes there today (e.g. `?? '9901'`, `Number(env) || 9950` and `Number(env ?? "9903")` for a

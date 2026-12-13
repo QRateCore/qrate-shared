@@ -88,7 +88,8 @@ that way: judge the diff on its own.
       the sha they cite). "Full summary" means EVERY count the runner prints (passed, failed, errors,
       flaky, skipped, did not run) and the exit code — never its last line: Playwright prints `N failed`
       above the closing `N passed` line; a green run prints no failed count, so a green quote is the
-      whole summary plus `exit=0`. A quote with neither a failed/error count nor the exit code is not
+      whole summary plus its exit code in any spelling (`exit=0`, `exit 0`, `Exit code 0`, `exitCode 0`,
+      `exit status 0`). A quote with neither a failed/error count nor the exit code is not
       evidence: run the suite yourself (P2 on the brief). Judge green by the exit code or the whole saved summary; any
       failed or error count above 0 is red (checklist A6(a) "the WHOLE summary").
       For a diff that touches only files no test, build or CI step reads (the
