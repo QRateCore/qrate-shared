@@ -85,7 +85,13 @@ that way: judge the diff on its own.
       `pytest -q`; canary `npx tsc --noEmit` + its unit project; table-device
       `python3 -m pytest scripts/tests -q`. Instead of re-running you may accept the builder's
       exact command plus its full summary output, if it was run at the HEAD you are reviewing (check
-      the sha they cite). For a diff that touches only files no test, build or CI step reads (the
+      the sha they cite). "Full summary" means EVERY count the runner prints (passed, failed, errors,
+      flaky, skipped, did not run) and the exit code — never its last line: Playwright prints `N failed`
+      above the closing `N passed` line; a green run prints no failed count, so a green quote is the
+      whole summary plus `exit=0`. A quote with neither a failed/error count nor the exit code is not
+      evidence: run the suite yourself (P2 on the brief). Judge green by the exit code or the whole saved summary; any
+      failed or error count above 0 is red (checklist A6(a) "the WHOLE summary").
+      For a diff that touches only files no test, build or CI step reads (the
       `.claude/` gate files, the `.gitignore` lines sync_gate adds, docs), the CI stage result of the dev pipeline on the upstream tip counts,
       cited by pipeline execution id. A gate-only sync across repos must arrive with the builder's
       per-repo health list (latest dev run + E2E-Dev per repo, one row per ORIGIN REMOTE so a
@@ -123,6 +129,10 @@ that way: judge the diff on its own.
       green), or (ii) the builder shows the reds are being fixed in an in-flight change (a commit,
       worktree or ticket you can read) AND this diff touches none of the failing specs' surfaces
       (the spec files, their helpers/fixtures, or the pages/routes/components they drive).
+      **Local reruns never clear an E2E-Dev red** (checklist A6(c) "a fresh E2E-Dev run outranks local
+      reruns"): a red spec stays red until an E2E-Dev run started with `RUN_E2E=true` on the pushed sha
+      (or a later tip containing it) sums to 0 failed. A rebuttal that rests only on local runs (local
+      app, or a laptop against deployed dev) leaves the P1 standing.
       **Deadlock escape:** a commit that fixes E2E or unit reds is never blocked BY those same reds.
       It must pass everything else, and it must leave the suite strictly greener.
    d. **E2E specs this diff adds or edits must have actually RUN green.** `playwright test --list`

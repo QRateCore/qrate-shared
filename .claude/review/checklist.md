@@ -84,6 +84,44 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   *Why: 2026-11-12 a review passed an owner change on targeted vitest files while owner E2E-Dev had 40
   reds (34 pre-existing), and a pre-existing red in the same `describe.serial` spec aborted the new
   tests so they never ran.*
+  **(a) means the WHOLE summary, never its last line** (2026-12-13, Avi; `full-suite-red`, recurring; from
+  canary 0dac7ff, and 3357bb0 before it). The suite result in a brief quotes the runner's WHOLE summary:
+  every count it prints — passed, failed, errors, flaky, skipped, did not run, interrupted — e.g.
+  `1169 passed / 2 failed (npx playwright test --project=unit)` or pytest's `2 failed, 1169 passed, 3 errors`,
+  plus the exit code. A single line is not the summary: Playwright prints `N failed` and `N flaky` ABOVE the
+  closing `N passed (time)` line, so `tail -1` (or the last line read by eye) shows a red run as all passed.
+  The reviewer judges green by the suite's exit code, or by the whole summary read from a saved output file,
+  never by one line of it: **any failed or error count above 0 is red** (A6(b)), whatever the passed line
+  says. A fully green run prints no failed count, so a green quote is the whole summary plus `exit=0`
+  (e.g. `1169 passed (11.5s), exit=0`). A brief whose suite quote has neither a failed/error count nor the
+  exit code is not evidence: the reviewer runs the suite itself, and the incomplete quote is **P2** (the red
+  it hid, if any, is P1 under (b)). **Trigger:** on the brief's quoted suite text,
+  `printf '%s\n' "<suite quote>" | grep -cE '[0-9]+ (failed|errors?)|exit(=| code:? *)[0-9]+'` — 0 is the
+  finding; on a run, `<suite command> > <out> 2>&1; echo "exit=$?"`, then
+  `sed 's/\x1b\[[0-9;]*[A-Za-z]//g' <out> | grep -nE '^[[:space:]]*[1-9][0-9]* (failed|errors?|interrupted)\b|[^0-9][1-9][0-9]* (failed|errors?)[,| ]'`
+  — any output, or `exit` ≠ 0, is red. *Why: 0dac7ff's brief reported the canary unit project as
+  "1169 passed" — the last line — while the run ended `2 failed` (canary-tables.spec.ts:49 and the
+  kar-multi-menu-price journey guard) / `1169 passed`, exit 1; 3357bb0's brief claimed 1164 passed over
+  1 failed.*
+  **(c) A fresh E2E-Dev run outranks local reruns** (2026-12-13, Avi; `red-e2e-dev`, recurring; from waiter
+  d6ef8f2 / eb97259). A spec that is red in the latest E2E-Dev run stays red — for (c) and for every later
+  review of that repo — until an E2E-Dev run started with `RUN_E2E=true` (the nightly schedule, or
+  `aws codepipeline start-pipeline-execution --name qrate-cicd-<repo>-dev --variables name=RUN_E2E,value=true --profile qrate-breakglass`)
+  on the pushed sha, or a later tip that contains it, sums to 0 failed across its shards. Local reruns of the
+  red spec (green against a local app, or a laptop run against deployed dev) do not clear it and are not
+  exception (ii)'s in-flight fix on their own: when local and E2E-Dev disagree, E2E-Dev wins. A diff that
+  fixes the reds still pushes under the deadlock escape; its message calls the fix pending a fresh E2E-Dev
+  run, and the builder starts that run right after the push and reports its execution id, source sha and
+  summed shard result (the fix may also redden another spec; that is a new red under (c)). A rebuttal of an
+  E2E-Dev red that rests only on local reruns leaves the P1 standing. **Trigger:**
+  `git log --format=%B <base>..HEAD | grep -niE 'E2E[- ]local|local(ly)?[^.]{0,60}(green|passed)|against the local app|re-?ran?[^.]{0,40}(green|passed)'`
+  (and the same grep on the brief), while the latest E2E-Dev that ran is red: a hit that names a spec red in
+  that run, with no `RUN_E2E=true` execution id on a sha containing the fix, is the finding. *Why: waiter
+  E2E-Dev 2daa1337 (RUN_E2E=true on fa4b33e) was red at item-cancel.spec.ts:190 and
+  close-check-state-reset.spec.ts:333; d6ef8f2 answered with "E2E local: both specs 20/20 green against the
+  local app" and eb97259 with "E2E local … 23 passed"; the fresh RUN_E2E=true run c36dd585 on eb97259 then
+  Failed (shard 4: `1 failed` table-ui-states.spec.ts:20 / `48 passed`), and only 80126748 on c86a07e went
+  green.*
   **Gate-only syncs list repo health first** (2026-11-22, Avi; from the 2026-11-21.1 rollout). Before a
   review of a diff that touches only the gate files (`.claude/review/`, `.claude/agents/qrate-reviewer.md`,
   `.claude/rules/qrate-code-review-gate.md`, the gate hooks in `.claude/settings.json`, and the
@@ -1255,6 +1293,26 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   coordinator", so the tab showed the old label until admin 1d6cc49 (an unrelated Uber Eats sync) and the old
   description ("woi-10 pins the current menu_id contract … does not stamp a source menu") until admin 55b9832
   / 0ac5b37 the next day.*
+- **E20 A `canary:` flip in `coverage/journeys.yaml` matches the journey row clause by clause** (2026-12-13,
+  Avi; `ledger-overclaim`, recurring — four findings on 2026-12-13: W-3 71b9658, P-AUTH-02, W-13 c39e968,
+  W-9 a91eb30). When a canary diff sets a row to `canary: <key>` (from `planned:` or `upgrade:`), split the
+  row's `journey` text into its clauses — each action or path separated by `/`, a comma or "and", and each
+  surface named in its parentheses; when the title is cut at 80 characters, read the full text in
+  the workspace root's `docs/2026-12-05_canary-coverage/` (`/Users/avi/qrate-repo/docs/`, not in qrate-canary). For each clause, either a step in the key's `*_STEPS` manifest in
+  `src/config.ts` asserts it (its `journey` says so), or the row's comment note names that clause as
+  uncovered. A clause that is neither ⇒ the row stays `upgrade:` (partial), not `canary:`. An overclaimed
+  flip ⇒ **P3**: the ledger then says a journey is monitored when part of it is not, and nobody plans a
+  canary for that part. **Trigger:**
+  `git diff <base>..HEAD -- coverage/journeys.yaml | grep -nE '^\+[[:space:]]+canary: "'` — for each hit
+  `<key>`: the row and its note, `git show HEAD:coverage/journeys.yaml | grep -n -B8 "^    canary: \"<key>\""`;
+  the steps, `git show HEAD:src/config.ts | awk '/^export const <KEY>_STEPS/,/^\]/' | grep -oE 'journey: .*'`.
+  For each clause word `<w>` (e.g. `walk`, `check`),
+  `git show HEAD:src/config.ts | awk '/^export const <KEY>_STEPS/,/^\]/' | grep -oE 'journey: .*' | grep -ciE '<w>'`
+  and `git show HEAD:coverage/journeys.yaml | grep -B8 "^    canary: \"<key>\"" | grep -E '^[[:space:]]*#' | grep -ciE '<w>'`
+  — 0 and 0 is the finding. *Why: c39e968 flipped W-13 "Acknowledge a service request / Call Waiter / check
+  request" to `canary: kar-service-call-roundtrip`; its note named only the host-stand / web-push parts as
+  uncovered, and no step drives a check request. a91eb30 flipped W-9 "Seat a walk-in / set party size" to
+  `canary: host-stand-seat`, which seats only a WAITLISTED party; 2ea77c2 moved it to `upgrade:`.*
 
 ## F. Firmware (qrate-table-device)
 
