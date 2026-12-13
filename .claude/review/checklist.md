@@ -228,6 +228,19 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `…/turn` (`sage-puck.ts:263,277`) a retried `SageDoorFault`, but `orders.push` (`sage-door.ts:78`) runs only
   on success and the per-run cap (`sage-door.ts:54`) counts only `orders` — so a confirm turn that placed the
   order before its 5xx was neither capped nor cleaned up.*
+- **A10 A diff that moves a submodule pointer shows that exact sha on the submodule's remote before PASS**
+  (2026-12-13, Avi; `submodule-pointer-not-on-remote`, recurring — the third hit after C6 and G14 already said
+  it). This is the always-on trigger for C6 / G14, which hold the method; it applies in EVERY repo, not only
+  webapps. When the diff changes a gitlink, the review records, for each moved pointer, the command and output
+  proving the new sha is on the submodule's remote branch — the read-only throwaway bare-repo check in C6
+  (`git init --bare <tmp>`, `git -C <tmp> fetch --no-tags <url> <branch>`,
+  `git -C <tmp> merge-base --is-ancestor <sha> FETCH_HEAD`, exit 0), or `git ls-remote <url> <branch>` equal to
+  the sha. "It will be pushed first" is not proof. Pointer not on the remote ⇒ **P1** (C6). **Trigger:**
+  `git diff --raw <base>..HEAD | awk '$1 ~ /160000/ || $2 ~ /160000/'` (or
+  `git diff <base>..HEAD --submodule=short | grep -E '^\+Subproject commit'`); every hit needs that proof in the
+  review. *Why: owner 617d3248 moved `packages/shared` 857e5c2 → qrate-shared 4cae62b and was sent to review
+  before 4cae62b was pushed; rounds 1 and 2 blocked on it (dry-run 2026-12-13: the trigger prints
+  `:160000 160000 857e5c25 4cae62b7 M packages/shared`).*
 ## B. qrate-core — backend / schema / infra
 
 - **B1 CORS 3-file trap.** New HTTP method or CORS change ⇒ `Access-Control-Allow-Methods` updated in
@@ -559,6 +572,21 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   Review & send guest headers before it (`ReviewSend.tsx:129`) seeded `guestPic({ diner_id })` only, while
   the Ordered panel chip (`OrderedPanel.tsx:304`) shows the same guest's photo.*
 
+- **C16 A new control or fix is mounted in a component that a live route actually renders** (2026-12-13, Avi;
+  `fix-wired-to-unreachable-branch`, recurring). For every component the diff adds a control or a fix to,
+  `git grep` that the component is imported (and the branch it sits in is rendered) by a live route or entry at
+  HEAD — follow the chain up to a `page.tsx` / `layout.tsx` / app entry. A unit test or harness that mounts the
+  component directly is NOT proof that anyone can reach it; a render test of the real host (the route's tab,
+  page or shell) is. Control or fix placed only in an unrendered component ⇒ **P1** (the feature ships
+  unreachable while the builder reports it live). **Trigger:** for each non-test `.tsx`/`.jsx` file the diff
+  touches (skip `page|layout|route|template|not-found|error|loading`), in zsh/bash:
+  `n=$(basename "$f"); n=${n%.*}; git grep -qE "from ['\"][^'\"]*/${n}['\"]|import\(['\"][^'\"]*/${n}['\"]\)" HEAD -- ':!*__tests__*' ':!*.test.*' ':!*.spec.*' ":!$f" || echo "UNREACHED $f"`
+  (write `${n}`, not `$n[` — zsh reads `$n[...]` as a subscript). Read each hit: a barrel re-export
+  (`from './ui'`) can be a false hit; then check the barrel's importers. *Why: admin 51970ef put the Pictures
+  button in `restaurants/detail/MenuTab.tsx`, which no route imports (`#menu` renders `MenuScheduleTab`); its
+  tests mounted `PicturesButton` directly and passed. Fixed in f1dccfa (moved to MenuScheduleTab). Dry-run
+  2026-12-13: `1d6cc494..51970ef` prints `UNREACHED apps/admin/src/app/restaurants/detail/MenuTab.tsx`;
+  `1d6cc494..f1dccfa` prints nothing.*
 ## D. Cross-repo contracts
 
 - **D1 Serve/status state machine** (core + waiter + canary) changes together — `groupKeyForItem`,
