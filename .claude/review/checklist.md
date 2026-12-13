@@ -391,6 +391,27 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `test_pos_gate_schema.py`, `test_pos_links_integration.py` and `test_pos_live_guard_schema.py`; none is in
   the deployed `qrate-cicd-qrate-core-ci` buildspec, and `test_waiter_pin_signin_db.py` /
   `test_table_checks_db.py` are in the stack source but not deployed, so their reds went unseen.*
+  **A NEW DB file wired into the core stack names the cicd deploy that carries it** (2026-12-13, Avi;
+  `db-tests-skip-in-ci`, recurring; from core de1084c9). When the diff ADDS a `*_DB_REQUIRED` /
+  `TEST_DATABASE_URL` test file and wires it into `infrastructure-cdk-cicd/lib/cicd-core-pipeline-stack.ts`,
+  the stack edit alone does not run it: the CI project runs the buildspec deployed with the cicd stack. The
+  commit message names the deploy that carries it there — a `qrate-cicd-infra` execution (id) or a manual
+  `cdk deploy` of the cicd app (who, when) — and never says "CI runs it" / "the CI stage runs it" until the
+  deployed buildspec greps ≥ 1 for the file (the deployed-buildspec command above). A claim before that, or
+  no named deploy, is a **P2**. **Trigger:** `git diff <base>..HEAD -- infrastructure-cdk-cicd/lib/cicd-core-pipeline-stack.ts | grep -E '^\+' | grep -oE 'test_[a-z0-9_]+\.py' | sort -u`
+  (every name form the stack uses: `_db.py`, `_pg.py`, `_schema.py`, `_integration.py`, plain); keep each
+  file that `git diff --diff-filter=A --name-only <base>..HEAD` lists AND whose content hits
+  `TEST_DATABASE_URL|_TEST_URL|_(DB|PG)_REQUIRED`. For each kept file the message must match
+  `grep -ciE 'qrate-cicd-infra|infrastructure-cdk-cicd.{0,40}deploy|cicd (stack|app) (re)?deploy'` (≥ 1),
+  and must not match `grep -ciE '(CI|pipeline)( stage)? runs|CI runs it'` unless the deployed-buildspec
+  count is ≥ 1. *Why: de1084c9 wired `test_waitlist_retention_db.py` into the stack and
+  said "(CI stage runs it)"; the deployed `qrate-cicd-qrate-core-ci` buildspec did not contain it until the
+  project was redeployed at 12:52, after the commit (reviewer P2, 2026-12-13). Dry-run on de1084c9: kept
+  file `test_waitlist_retention_db.py`, named → 0, claim → 1 (hit). The fix was operational (the cicd
+  redeploy), not a commit, so the control is a scratch commit (G16) with de1084c9's tree and a message
+  saying the file "reaches the deployed CI buildspec with qrate-cicd-infra execution e5b86d7d": named → 1,
+  claim → 0 (no hit). Over core `origin/main` history since 2026-11-25 the trigger keeps files of all three
+  name forms it meets (`_db.py` c01c13aa, `_pg.py` d5e28c87, `_schema.py` 7dbb027e).*
 - **B12 Import dedupe is count-aware** (2026-11-19, Avi; `import-dedup-drops-genuine-repeats`, recurring,
   from the bookkeeping-entries review). A bulk import that skips lines already saved must skip at most as
   many copies of a key as are ALREADY SAVED (a Counter, not a set), and must never dedupe lines within the
@@ -470,6 +491,26 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   cited sha with HEAD. *Why: 4c05acd2 wired `test_fuzz_fixtures_db.py` into the schema-integration script
   (`cicd-core-pipeline-stack.ts:469`) citing "Local run at the previous commit c15440c3 … 5 passed", not a run
   at the pushed commit; round 3 had to rerun it.*
+- **B18 A server-side price rule matches the patron card for every option kind** (2026-12-13, Avi YES
+  2026-12-11; `server-option-price-diverges-from-patron-card`, from core 6b435d82 / d8e19246). When core
+  computes or re-computes what a line costs (base, sides, add-ons, modifiers, choices, wine servings,
+  suggestion offers), each option kind must be priced exactly as the patron card shows it, and the commit
+  message or brief cites the card code (file:line in qrate-patron-webapp `origin/main`) for each kind it
+  prices. Today's card rules: an "Includes" / "Choose one" side with `price_override` NULL is FREE (the card
+  charges `price_override ?? 0`, never the side dish's own price); an add-on with override `0` is FREE and
+  with override NULL costs its own price. A test per kind asserts the stored price equals the card's (a
+  free side, a 0 add-on, a NULL add-on at minimum). A kind priced without a card citation or a test ⇒
+  **P2**; a kind that charges a different amount than the card ⇒ **P1** (the bill disagrees with the menu
+  the guest ordered from). **Trigger:**
+  `git diff <base>..HEAD -- backend layers ':!*/tests/*' | grep -nE '^\+.*(price_override|COALESCE\([^)]*price|_line_pricing|resolve_base|unit_price *=)'`
+  — any hit ⇒ `git log --format=%B <base>..HEAD | grep -ciE '(^|[^a-z])card([^a-z]|$)|\.tsx?([^a-z]|$)'`
+  (0 = the card is neither named nor cited) and read the tests for one case per kind. *Why: the review of d8e19246's first version found `_server_price_line`
+  charging a NULL-override (free) side at `COALESCE(price_override, mi.price)`: Burger $18 + free rice ($4)
+  stored $22. 6b435d82, which introduced server pricing, cited no card code. Dry-run: the trigger on
+  6b435d82 → 27 diff hits, card check → 0 (hit); control on the fix d8e19246 → 10 diff hits, card check → 3
+  (no hit). On core `origin/main` the trigger's pattern matches 403 lines, in every existing form
+  (`price_override` 322, `COALESCE(…price` 93, `_line_pricing` 10, `resolve_base` 6, `unit_price =` /
+  `unit_price=` 11).*
 
 ## C. Webapps (owner / admin / patron / waiter / wine / landing)
 
@@ -679,6 +720,70 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   'room_not_listed|RoomNotListed' e23ef65c -- src/components/menu-layouts/core/KarRunningOrder.tsx` prints
   nothing (hit); at 5a29eb0f it prints the `RoomNotListedError` import and the catch at line 3711 that calls
   `markRoomNotListed` (no hit).*
+- **C18 A persisted client marker that replaces an implicit flag keeps every old-shape writer's data
+  working** (2026-12-13, Avi YES 2026-12-11; `persisted-cart-marker-migration`, recurring; from patron
+  409a1936, fixed in e43a929f). When a diff adds an explicit marker to a client shape that is PERSISTED
+  (localStorage / sessionStorage / IndexedDB — the cart, a session, a draft) and stops inferring that
+  meaning from older fields, rows written before the deploy carry only the old shape. The legacy fallback
+  must recognise the old shape from EVERY writer of it that shipped to dev (each door: the sheet, the edit,
+  Order again, the cascade…), with one test per door that loads a line exactly as that writer persisted it
+  and asserts the old behaviour survives. A door without a fallback or a test ⇒ **P2** (P1 when it reprices
+  or drops a line). **Trigger:** `git diff <base>..HEAD -- src apps ':!*.test.*' ':!*__tests__*' | grep -nE '^\+.*(localStorage|sessionStorage|createKey|persist|qrate_cart|CartItem)'`
+  plus new optional fields on a persisted type; for each new marker field `<m>` that a read now requires,
+  list the old-shape writers with `git log origin/main --format='%h %s' -S'<old field>' -- src apps ':!*.test.*'`
+  (those after the old shape first shipped), and grep the diff's tests for each writer's shape. *Why:
+  409a1936 made `price_pinned: 'pairing_override'` the only pin; owner-override pairing lines persisted by
+  8539631c (and dcfd39f9's sheet) carried only `menu_unattributed`, so after deploy they re-priced from the
+  override to the flat record (Canary Bistro House Lemonade 3.50 → 5.00); e43a929f's first fallback still
+  missed lines the cascaded sheet wrote with `source 'guided_dining'` (reviewer P3, recurring). Dry-run:
+  the trigger's first grep on 409a1936 → 2 hits (`CartItem.price_pinned`); `git log origin/main --format='%h %s' --since=2026-12-08 -S menu_unattributed -- src ':!*.test.*'` lists
+  dcfd39f9 and 8539631c before 409a1936; `git show 409a1936:src/lib/cart/repriceCart.ts | grep -cE 'isPricePinned|legacy'`
+  → 0 and its test diff `grep -cE '^\+.*(legacy|8539631c|no price_pinned)'` → 0 (hit). Control on the fix
+  e43a929f: fallback grep → 3, test grep → 9 (no hit). On patron `origin/main` the first grep matches every
+  persisted-state form in use: `sessionStorage` 242, `CartItem` 236, `localStorage` 163, `persist*` 142, and
+  the typed key helper `createKey` (13, `src/lib/storage.ts`, where `qrate_cart` is declared); on waiter
+  `origin/main`, `localStorage` 60, `persist*` 20, `sessionStorage` 13.*
+- **C19 Every realtime subscriber that branches on topics handles `*` and catch-up** (2026-12-13, Avi YES
+  2026-12-11; `realtime-filter-after-coalesce`, recurring; from waiter 8cba98c, fixed in c590f50). A frame
+  coalesced from several writes, and a catch-up group (`topics_since` after a reconnect), carry the UNION of
+  topics. So a subscriber that decides what to re-read from `topics` (a hook, a page, a tablet surface)
+  must (a) treat the resync signal — `*` / `ALL_TOPICS` from its realtime client, or a `resync` body it
+  reads itself — as "re-read everything this surface shows", and (b) treat a `catchup` group as always
+  relevant, never filter it per frame (an own-table or table-less test applied to a union skips real
+  changes). Each such surface has a unit test with a resync frame and one with a catch-up group. No resync
+  handling ⇒ **P2**. (b) is reviewer judgement, not a count: a subscriber whose topic test already accepts
+  any union it can receive passes it. **Trigger:** `git diff <base>..HEAD -- src apps ':!*.test.*' ':!*__tests__*' | grep -nE "^\+.*(topics\.(includes|some|filter|every)|topic ===|startsWith\(['\"]table:)"`;
+  for each file it names, and every other file on HEAD that branches on topics
+  (`git grep -lE "topics\.(includes|some|filter|every)" HEAD -- src apps ':!*.test.*' ':!*__tests__*'`),
+  `grep -cE "['\"]\*['\"]|ALL_TOPICS|\.resync"` — 0 is the finding — then read its catch-up path for (b)
+  and grep its tests for both cases. *Why: in 8cba98c the waiter's own-table skip ran on the coalesced union, so
+  a `tables` assignment merged with another server's `table:N` never re-read myTables, and Carry Out's
+  "orders with no table:" test skipped a table-less MK/online change merged with any dine-in write
+  (reviewer P2 + P3). Dry-run on 8cba98c: `apps/waiter/src/lib/tablet/useCarryOut.ts` and
+  `apps/waiter/src/lib/tablet/useHostFloor.ts` branch on topics with a resync count of 0 (hit). Control on
+  the fix c590f50: both → 2 (`ALL_TOPICS`), no file at 0 (no hit). On `origin/main` every topic-branching
+  file matches one of the three forms — waiter (`useOrderPolling`, `realtime/client`, `useCarryOut`,
+  `useHostFloor`, `useWaitlist`), owner (`menuChangedElsewhere`, `owner-api/src/realtime/client`) and
+  patron `patronFeed.ts` (it reads `body.resync` itself; core sends no `*` topic) — so none hits.*
+- **C20 An E2E spec's fixture table differs between CI and local runs** (2026-12-13, Avi YES 2026-12-11;
+  `e2e-shared-fixture-cross-spec-race`, recurring — fifth time; from patron 086e5b41, fixed in 18fb8646).
+  A spec whose table (or other mutable fixture) defaults to the number the pipeline's E2E-Dev uses must
+  default to a DIFFERENT one outside CI (`process.env.CI || process.env.CODEBUILD_BUILD_ID`), keeping the
+  env override. And a builder's local E2E against dev never uses a pipeline spec's fixture table while that
+  repo's E2E-Dev is `InProgress` (check `list-action-executions` for the E2E stage first); the brief says
+  which table the local run used. A shared default ⇒ **P2**; a local run cited as evidence that overlapped
+  an in-flight E2E-Dev on the same table ⇒ the evidence does not count. **Trigger:** for each spec or fixture the diff adds or edits
+  (`git diff --name-only <base>..HEAD -- e2e`), `git show HEAD:<f> | grep -nE "process\.env\.[A-Z0-9_]*TABLE[A-Z0-9_]*\)? *(\?\?|\|\|) *\(?['\"]?[0-9]{3,}" | grep -vE 'CI|CODEBUILD'`
+  — any output is the finding. *Why: 086e5b41's realtime spec
+  defaulted to table 9971 for both, so a local run without `E2E_RT_TABLE_NUMBER` collided with the
+  pipeline's E2E-Dev on the same table (reviewer P2, 2026-12-13); four earlier hits in owner, canary and
+  patron. Dry-run: the trigger over 086e5b41's edited specs prints
+  `e2e/scenarios/realtime/realtime-feed.spec.ts:54:const TABLE = Number(process.env.E2E_RT_TABLE_NUMBER ?? 9971);`
+  (hit). Control on the fix 18fb8646: no output (no hit). On `origin/main` the pattern matches every
+  existing default form: owner `Number(process.env.E2E_TEST_TABLE_NUMBER) || 9950` (2 lines), patron
+  `process.env.E2E_TEST_TABLE_ID_SOLO ?? '9901'` (50 lines), waiter
+  `Number(process.env.E2E_TEST_TABLE_NUMBER ?? "9903")` (2 lines). None carries a CI branch, so each is
+  a finding the next time its spec is edited.*
 ## D. Cross-repo contracts
 
 - **D1 Serve/status state machine** (core + waiter + canary) changes together — `groupKeyForItem`,
@@ -711,6 +816,26 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   (on origin, `[DEPLOY SECOND]`) names `core 01706c05`; `git -C qrate-core merge-base --is-ancestor 01706c05
   origin/main` → not an ancestor (core landed it as a7e25161, committed 2026-12-12 01:45 −05:00, after
   a95e77f6's 2026-12-11 21:29 commit) (hit).*
+  **A core response-shape change that an ALREADY-DEPLOYED consumer misreads names that consumer's fix and
+  its finished run** (2026-12-13, Avi; `deploy-order-unstated`, recurring; from core 0e795054). The reverse
+  of the rule above: when a core diff adds, removes or changes the meaning of a response field, and the
+  consumer build already on dev reads it wrongly (re-applies it, drops lines on it, treats it as another
+  field), core is the one that must wait. The core commit message names the consumer commit that handles the
+  new shape (`<repo> <sha>`, on the consumer's origin per D20) AND cites that consumer's FINISHED dev
+  execution: id, `Succeeded`, and a `GitHub-Source` revision containing the sha. Missing either ⇒ **P2**
+  (P1 when the deployed consumer loses or misprices data with it). **Trigger:** for each response key the
+  core diff adds or changes (D7's key list), grep each consumer's `origin/main` for it
+  (`git -C <consumer> grep -n '<key>' origin/main -- src apps`); any hit in code that already ships ⇒ read
+  `git log --format=%B <base>..HEAD | tr '\n' ' ' | grep -oiE '(qrate-)?(patron|waiter|owner|admin|online|pos)[a-z-]* [0-9a-f]{7,40}'`
+  and `grep -c Succeeded` on the same message. *Why: 0e795054 added `taken_line_quantities` to the
+  catch-up; the deployed patron 5569c58a subtracted it on EVERY catch-up (the field is cumulative), so core
+  had to wait for patron 9086f5c7's dev run; the message said neither (reviewer P2, 2026-12-13). Dry-run:
+  `git log -1 --format=%B 0e795054 | tr '\n' ' ' | grep -oiE '(qrate-)?(patron|waiter|owner|admin|online|pos)[a-z-]* [0-9a-f]{7,40}'`
+  → no output; `grep -c Succeeded` → 0 (hit). 0e795054 was pushed as is, so the control is a scratch commit
+  (G16) with its tree and a message naming "patron 9086f5c7 …, dev run f208205d Succeeded" (both real):
+  the grep prints `patron 9086f5c7`, Succeeded → 1 (no hit). Over the last 300 core `origin/main` messages
+  the grep matches every consumer-name form used (`patron`, `waiter`, `owner`, `admin`, `pos`, `online`,
+  and the `qrate-<repo>-webapp` long names).*
 - **D3 WS `ServerMessage` union is closed** — a new message type needs both ends.
 - **D4 Optional request fields that change server behaviour** (2026-11-16, Avi; trap
   `optional-param-silent-fallback`). When a diff adds an optional request field or query param whose
@@ -1030,6 +1155,98 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   wrapped line split ("Pairs with core\n01706c05"). *Why: bb8de558's message named core 7370fdb0 as the deploy-order dependency and
   type source; 7370fdb0 had been rebased to 8619447f on core main and existed only in a local checkout
   (dry-run: `merge-base --is-ancestor 7370fdb0 origin/main` → not an ancestor).*
+- **D21 A diff that changes what a stored value means keeps that meaning through every read-and-write-back**
+  (2026-12-13, Avi YES 2026-12-11; `legacy-projection-null-to-zero-roundtrip`, from core d8e19246 + the
+  owner menu editors, fixed in core 5694f103). When a diff gives two stored values different meanings that
+  used to be treated alike (NULL vs 0, `''` vs NULL, absent vs false — e.g. add-on `price_override` NULL =
+  "item price", 0 = free), grep (a) every READ serializer that coerces the value (`else 0.0`, `or 0`,
+  `?? 0`, `COALESCE(x, 0)`, `Number(x) || 0`) and (b) every editor that PUTs the read value back (owner /
+  admin forms that send the whole list). Each round trip — serializer → editor → write route — must keep
+  the distinction, with a test that reads a NULL row, saves it unchanged through the editor's real payload
+  and asserts it is still NULL. A coercing serializer or write-back left in place ⇒ **P1** (a save silently
+  changes prices). **Trigger:** the column(s) whose meaning the diff changes (its message, or
+  `git diff <base>..HEAD | grep -nE '^\+.*(IS NULL|is None|=== null|== null|\?\? )'` near the column), then
+  `git grep -nE "'<col>'.{0,60}(else 0|or 0[^.0-9])|<col>.{0,40}(\?\? 0|\|\| 0)|COALESCE\([a-z_.]*<col>, *0" HEAD -- backend layers ':!*/tests/*'`
+  in core and `git -C <owner|admin> grep -nE '<col>.{0,40}(\?\? 0|\|\| 0)' origin/main -- apps packages` in
+  each editor repo. *Why: d8e19246 made add-on `price_override` NULL mean "own price" and 0 mean free, but
+  `_groupings_helpers._to_addon_entry` still served NULL as 0.0 and the owner InlineItemEditor / EditModal /
+  MenuManagerClient PUT the whole add-ons list back, so any inline add-on edit turned every "Item price"
+  member free (reviewer P1 in core and owner). Dry-run:
+  the trigger with `<col>` = `price_override` on d8e19246 prints
+  `backend/lambdas/api/src/routes/_groupings_helpers.py:502:        'price_override': float(price) if price is not None else 0.0,`
+  plus the sides `COALESCE(mims.price_override, 0)`
+  in `diner_orders.py:1226` (correct there: sides NULL = free) — the reviewer reads each hit (hit). Control
+  on the fix 5694f103: the `_groupings_helpers.py:502` coercion is gone (no hit on the motivating case);
+  the hits left there and on `origin/main` are the sides `COALESCE` (correct) and
+  `diner_recommendations.py:4136`, a diner-only add-on serializer whose served `price` carries the rule and
+  that no editor writes back (read, not a finding). On owner `origin/main` the editor grep matches the
+  `?? 0` form at `InlineItemEditor.tsx:301` and `libraryWrites.ts:111` (both read and judged per the rule).*
+- **D22 A generated `.d.ts` in a batch with a core spec change equals a fresh generation at push time**
+  (2026-12-13, Avi YES 2026-12-11; `generated-types-stale-after-spec-change`, recurring; from patron
+  c59dc3f0, fixed in fb2b976a). When a patron / admin / owner diff edits a generated API types file
+  (`src/lib/api/generated/*.d.ts`, `**/generated/*-api.d.ts`), the committed file must be byte-equal to
+  `openapi-typescript` run (the version pinned in the repo's `package-lock.json`) on the source spec's
+  `origin/main` — core's `docs/openapi/*.yaml`, or qrate-payments for `payments-api.d.ts` — PLUS the
+  batch's diff to that spec, checked right before the push — not on the core sha the builder started from. Core
+  main moves (a description edit is enough), and the webapp CI stale-types gate then reds the build, or a
+  rebase conflicts and "ours" keeps the stale file. Any differing line ⇒ **P1** when the webapp's CI runs
+  the stale-types gate, else **P2**. **Trigger:** `git diff --name-only <base>..HEAD | grep -E 'generated/[a-z-]+\.d\.ts$'`;
+  for each, `git -C <core> fetch origin`, write the spec from `origin/main` (with the batch's core commits
+  applied when core is in the batch) to a temp file, run `npx openapi-typescript <tmp spec> -o <tmp d.ts>`
+  from the webapp checkout, and `diff <(git show HEAD:<d.ts>) <tmp d.ts> | grep -c '^[<>]'` — non-zero is
+  the finding. *Why: patron c59dc3f0 committed types "from core main" that matched neither core main nor
+  the batch; fb2b976a regenerated from core 7628d2e5; a later patron batch (2026-12-12) was generated from
+  core a3ae43ef while main was 7628d2e5 (reviewer P1, recurring; first P2 on 2026-12-11). Dry-run with
+  patron's pinned `openapi-typescript@7.13.0` (`npx -y openapi-typescript@7.13.0`; lockfile 7.13.0 at
+  c59dc3f0, fb2b976a and `origin/main`): c59dc3f0 against core 7628d2e5 → 203 differing lines, against
+  a3ae43ef → 201 (hit); control on the fix fb2b976a against 7628d2e5 → 0 (no hit). The path grep matches
+  every generated file on `origin/main`: patron `diner-api.d.ts` + `payments-api.d.ts`, owner
+  `apps/owner/…/owner-api.d.ts` + `payments-api.d.ts` + `packages/owner-api/src/generated/owner-api.d.ts`,
+  admin `admin-api.d.ts` (waiter and online have none).*
+- **D23 Cumulative server state applied as a client delta is idempotent** (2026-12-13, Avi YES 2026-12-11;
+  `catch-up-drops-merged-quantity`, recurring; from patron 43a5126d / cc47483f, fixed in 9086f5c7). When a
+  client applies a server field that is CUMULATIVE (a catch-up's `taken_line_ids` /
+  `taken_line_quantities`, a running total, a "since" set) by subtracting, dropping or adding locally, it
+  must key what it already applied (by line id + version, or by recomputing from the absolute value) so
+  that applying the SAME body twice changes nothing. Require a test that applies one body twice and asserts
+  the second apply is a no-op. And when a client keeps PART of a line the server claimed (the guest's units
+  left after a waiter took some), the kept part gets a FRESH id (`generateItemId()`), because the server
+  keeps dropping the claimed id from every later write and from Place. Missing double-apply test ⇒ **P2**;
+  a kept remainder under the claimed id ⇒ **P1** (the units never reach the kitchen). **Trigger:**
+  `git diff <base>..HEAD -- src apps ':!*.test.*' ':!*__tests__*' | grep -cE '^\+.*(taken_line_quantities|taken_line_ids|applyCatchUp|catchUp|topics_since|released_lines)'`
+  non-zero ⇒ `git diff <base>..HEAD -- '*.test.*' '*__tests__*' | grep -ciE '^\+.*(twice|idempot|same body)'`
+  (0 = no double-apply test) and read the remainder path for the id it keeps. *Why: 43a5126d dropped a
+  taken line id whole, losing units a later same-dish add had merged into it; cc47483f subtracted
+  `taken_line_quantities` on EVERY catch-up although core's value is cumulative, so a grown line kept its
+  extra units once and was dropped on the next catch-up; its leftover also kept the taken id, which core's
+  `drop_taken_lines` removes at Place (reviewer P2 ×3, recurring). Dry-run on cc47483f: first grep → 4,
+  double-apply test grep → 0 (hit); control on the fix 9086f5c7: 1 and 1 (no hit). On patron
+  `origin/main` the test grep matches each existing form: "the same body" (`TableSessionContext.realtimeFeed.test.tsx:334`),
+  "never twice" (`…realtimeFollowups.test.tsx:16`), "is idempotent" (`TableSessionContext.test.tsx:972`).*
+- **D24 A webapp client for a new core route treats the old core's 404 as "feature off"** (2026-12-13, Avi
+  YES 2026-12-11; `deploy-second-before-core-deployed`, recurring; from waiter b9fff82, fixed in 9a0976c).
+  A `[DEPLOY SECOND]` client can still run against an older core: prod and staging until the core release,
+  dev during a rollback. When the route is absent there, that core answers its GENERIC 404 (a body with no
+  feature code, e.g. `{"message": "Not found"}`), not the new route's own "disabled" code. The client must
+  treat ANY 404 (and 501) from that route as "feature off" and stop — never a retry, poll or reconnect loop
+  — with a unit test that feeds the old core's literal 404 body. A client that turns off only on the new
+  route's own code ⇒ **P1** when the code path runs in prod builds (it hammers prod forever), else **P2**.
+  **Trigger:** `git diff <base>..HEAD -- src apps packages ':!*.test.*' ':!*__tests__*' | grep -E '^\+' | grep -nE '(^|[^0-9])404([^0-9]|$)'`
+  — the reviewer reads EVERY hit (a 404 can be tested as `=== 404`, `[404, 501].includes`, a `case 404`, a
+  helper). The mechanical finding form is a hit that also matches `grep -E '404.*\.(error|code) *===|\.(error|code) *===.*404'`
+  (a 404 that also requires a body code); it is the finding when the route is new to an older core, and
+  the tests must feed the generic 404 body.
+  *Why: in b9fff82 only `404 {"error":"realtime_disabled"}` turned the waiter's realtime feed off; prod core
+  5690fcb had no realtime route (generic 404) and the prod build sets `NEXT_PUBLIC_WS_URL`, so every prod
+  waiter screen would have sent a ticket every 10 s and a version GET every 5 s, forever (reviewer P1). An
+  earlier waiter batch called seats/billing routes before core's dev run finished (P2). Dry-run: over that
+  batch (`git diff eae3cc4^..b9fff82`) the trigger prints 4 hits and the finding form 1, `realtime-service.ts`
+  `if (e?.response?.status === 404 && e.response.data?.error === 'realtime_disabled')` (hit). Control on
+  the fix 9a0976c: 4 hits, finding form 0 (`return status === 404 || status === 501;`, no hit). On
+  `origin/main` the trigger matches 25 waiter / 79 patron / 95 owner / 20 admin lines; the finding form
+  matches 3, none a new-route feature-off check: patron `placeOrder.ts:586` (`room_not_listed`, a domain
+  refusal on an existing route), owner `customersErrors.ts:13` (`code === 'not_found' || status === 404`,
+  either one) and owner `support.ts:64` (treats the absent route as unavailable).*
 
 ### Release trains
 
@@ -1468,6 +1685,19 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   command, the sha it ran on and the hit (file:line). A rule with no motivating commit names one before it
   ships. A rule that does not fire on its own motivating case cannot ship: missing or failed dry-run
   evidence ⇒ **P1**. The reviewer re-runs at least one recorded dry run.
+  **Run the control too** (2026-12-13, Avi; reviewer PROMOTE of the 2026-12-13.6 round). Each new or
+  changed trigger is ALSO run on the commit that fixed its motivating case; it must NOT hit there, and the
+  commit message records that control (command, sha, result). When the fix was not a commit (an
+  operational step, a message that was never amended), the control is a scratch commit that reproduces the
+  compliant case, as for a hypothetical motivating case. A trigger that also hits its own fix will
+  false-positive on correct code: no control, or a control that hits ⇒ **P2**.
+  **Run grep triggers against `origin/main` too** (same date and source). A trigger that greps code is also
+  run against the target repos' `origin/main`, and the message shows that it matches each form the
+  construct takes there today (e.g. `?? '9901'`, `Number(env) || 9950` and `Number(env ?? "9903")` for a
+  table default), or explains why a form it misses does not matter. A trigger written from one example
+  misses the other spellings: no `origin/main` evidence ⇒ **P2**. *Why: the first 2026-12-13.6 C19 counted
+  only a literal `'*'` and so hit the waiter's fixed code, which uses `ALL_TOPICS`; the first C20 missed all
+  three table-default forms on owner, patron and waiter `origin/main` (reviewer P2 ×2).*
 - **G17 A gate-sync commit carries ONLY gate files** (2026-12-03, Avi; `gate-pycache-committed`,
   `gate-pycache-not-ignored`). Applies to any diff that changes `GATE_VERSION` or is a gate sync, in the
   origin repo and in every repo the sync reaches. Allowed paths are exactly the files `sync_gate.py`
