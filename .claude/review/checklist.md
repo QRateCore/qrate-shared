@@ -104,6 +104,22 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   "1169 passed" — the last line — while the run ended `2 failed` (canary-tables.spec.ts:49 and the
   kar-multi-menu-price journey guard) / `1169 passed`, exit 1; 3357bb0's brief claimed 1164 passed over
   1 failed.*
+  **(a) holds for COMMITTED evidence too** (2026-12-13, Avi; `evidence-count-mismatch`, recurring; from canary
+  2c8e4c9). A run result that a commit message or a doc (`docs/canaries/*.md`, `coverage/journeys.yaml` notes,
+  plan docs) records as evidence quotes every count the runner printed for that run — passed, failed, flaky,
+  skipped, did not run, interrupted — or every step's outcome, including the steps that did not run. A red
+  serial run nearly always has steps that did not run; leaving them out makes the record say less broke than
+  did. Omitted count ⇒ **P3** (E15 governs WHICH run is cited; this governs what is said about it).
+  **Trigger** (no `-i` on the first grep: `FAIL` / `FAILED` are markers, the exit code is matched in any case by
+  its character classes, and a count after `=` such as `passed=266 failed=0` does not count):
+  `git diff <base>..HEAD -- docs/ coverage/ | grep -nE '^\+.*((^|[^A-Za-z])FAIL(ED)?([^A-Za-z]|$)|[Ee][Xx][Ii][Tt]([Ee][Dd]| ?[Cc][Oo][Dd][Ee]| [Ss][Tt][Aa][Tt][Uu][Ss])?[ =:]*[1-9]|(^|[^=0-9])[1-9][0-9]* (failed|failures?))' | grep -viE '[1-9][0-9]* (skipped|interrupted)|did not run|didn.t run|never ran|not run|fail[- ]?(open|closed|safe)'`
+  and `git log --format=%B <base>..HEAD | grep -nE '(^|[^A-Za-z])FAIL(ED)?([^A-Za-z]|$)|[Ee][Xx][Ii][Tt]([Ee][Dd]| ?[Cc][Oo][Dd][Ee]| [Ss][Tt][Aa][Tt][Uu][Ss])?[ =:]*[1-9]|(^|[^=0-9])[1-9][0-9]* (failed|failures?)' | grep -viE '[1-9][0-9]* (skipped|interrupted)|did not run|didn.t run|never ran|not run|fail[- ]?(open|closed|safe)'`
+  (matches `exit 1`, `exit=1`, `exited 1`, `Exit code 1`, `exitCode 1`, `exit status 1`, `EXIT=1`, `Tests FAILED`,
+  `kgg-02 FAIL`, `2 failed`; a `0 skipped` does not excuse a missing not-run count; "fail closed" prose is not a
+  result) — read each hit against the cited run's own summary (its log); a count the log prints and the line leaves
+  out is the finding. *Why: 2c8e4c9 recorded ECS 39b24343 as "exit 1 — kgg-00 PASS, kgg-01 PASS, kgg-02 FAIL,
+  kgg-04 PASS" (`docs/canaries/kar-geofence-gate.md:11`, message line 8) while the log printed `1 failed`,
+  `1 did not run` (kgg-03), `4 passed`.*
   **(c) A fresh E2E-Dev run outranks local reruns** (2026-12-13, Avi; `red-e2e-dev`, recurring; from waiter
   d6ef8f2 / eb97259). A spec that is red in the latest E2E-Dev run stays red — for (c) and for every later
   review of that repo — until an E2E-Dev run started with `RUN_E2E=true` (the nightly schedule, or
@@ -252,6 +268,20 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   clip-less caption is shown "for as long as it takes to say" while `SimSpeaker.ts:148` moves on with no
   wait; 32af2f6 merged `probeOffUntilMs`'s comment onto the `probeFresh` line (`app_recs.h:100`), the second
   misplaced member comment in one change after `device_host.h`.*
+  **Canary step titles and journey sentences claim only what the step asserts** (2026-12-13, Avi;
+  `comment-contradicts-code`, recurring; from canary 5bc75b5, fixed in 517c18f, and 2c8e4c9). A7 applies to
+  every canary `test('<prefix>-NN …')` title and every `label` / `journey` in a `*_STEPS` manifest the diff adds
+  or edits: each clause (split at `;`, "and", ",") names something an `expect` in that step's body checks.
+  A clause no `expect` in the step checks is removed, moved to the step that checks it, or asserted ⇒ **P3**
+  when left. **Trigger:**
+  `git diff <base>..HEAD -- 'src/*.spec.ts' src/config.ts | grep -nE "^\+.*(test(\.[a-z]+)?\(['\"][a-z0-9_]+-[0-9]{2}|journey: ['\"])"`;
+  for each clause, pick its key word `<w>` and count it in that step's body (bash):
+  `git show HEAD:<spec> | awk -v id='<id>' 'index($0, "test(\x27" id) || index($0, "test(\"" id) {p=1; next} p && /^  test\(/ {exit} p' | grep -ciE '<w>'`
+  — 0 is the finding. *Why: 5bc75b5's aoa-05 title said "sign-in is refused and the old session is dead"
+  (`admin-owner-access-pipeline.spec.ts:184`), but the step never re-uses the owner's `ownerIdToken` after the
+  delete (the count for `ownerIdToken|old session` in its body is 0); 517c18f retitled it "the address cannot
+  come back", which its `409 owner_deleted` expect checks. 2c8e4c9's kgg-00 journey left out the INSIDE-admitted
+  precondition the step asserts.*
 - **A8 Test timeouts are named constants and never undercut the app's global ceiling** (2026-12-06, Avi;
   `per-file-timeout-instead-of-global`, recurring; from patron 2f80b245 / 9e0f5c26 → dev deploy 48d065bf at
   b4918e6a). In a test file the diff adds or edits (unit, E2E or canary spec), a timeout on a `+` line is a
@@ -513,6 +543,23 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   (`price_override` 322, `COALESCE(…price` 93, `_line_pricing` 10, `resolve_base` 6, `unit_price =` /
   `unit_price=` 11).*
 
+- **B19 A guard whose identity the caller passes in is tested through the REAL handler or dispatch** (2026-12-13,
+  Avi; `missing-test-new-logic`, recurring; from core d154cf96, the canary_scope owner guard, B5 review). When a
+  diff adds a guard parameter that names who is acting (`subject`, `actor`, `caller`, `principal`, `user_id`,
+  `owner_id`, `staff_id` …) and that defaults to `None` or is otherwise optional, the guard fails open whenever
+  a caller forgets to forward it. A unit test that calls the route function with the argument set proves
+  nothing about that. The diff therefore includes a test that goes through the real entry point
+  (`handler.handler(event, …)`, `lambda_handler`, the route table / dispatcher) with a real token, and that test
+  goes RED when the forwarding is removed — the reviewer deletes the keyword argument at the call site and runs
+  it. No such test, or one that stays green with the forwarding removed ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- . ':!*/tests/*' ':!*test_*' | grep -nE '^\+.*def [a-z_]+\(.*[(,] *(subject|actor|caller|principal|sub|user_id|owner_id|staff_id)[a-z_]*(: *[]A-Za-z_.[| ]+)? *= *None'`
+  (also read multi-line `def` signatures the diff adds); for any hit,
+  `git diff <base>..HEAD -- ':(glob)**/tests/**' | grep -cE '^\+.*(lambda_handler|handler\.handler|_dispatch|route_request|dispatch_route)\('`
+  — 0 is the finding, and a non-zero count is mutation-checked as above. *Why: the reviewed version of
+  d154cf96 added `create_admin_owner(body, subject: Optional[str] = None)` (`routes/admin_owners.py`), whose
+  canary guard is skipped when `subject` is None, with only route-level tests; nothing pinned that
+  `handler.py` forwards the token subject (reviewer P2). d154cf96 as pushed adds the dispatch test in
+  `tests/test_handler.py`.*
 ## C. Webapps (owner / admin / patron / waiter / wine / landing)
 
 - **C1 Shared types from `@qrate/shared`**, never local `@/types` for shared models (owner).
@@ -941,6 +988,20 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   finding (P3, as above). *Why: 4f841a84 replaced `print(f"REQUEST: {http_method} {path}")` with one
   structured request-log line, while `routes/diner_orders.py:2171` and
   `tests/test_diner_order_status_messaging.py:153` still said handler.py prints only `REQUEST: {method} {path}`.*
+  **Widening (2026-12-13, Avi; `app-doc-claim-contradicts-code`, recurring; from owner be1be56e → fixed in
+  30382644, and core 6e08542a):** a change to what a MONEY figure means (net vs placed, tax share, what a total
+  includes) is an outcome too. Every App-Doc sentence and code comment that says the changed figure matches,
+  equals, or "already works the same way as" another screen, view or component is re-checked against the new
+  arithmetic in the same change, in this repo and in the sibling that renders the other screen; a claim that
+  is no longer true ⇒ **P3**. **Trigger** (a) claims the diff adds:
+  `git diff <base>..HEAD -- . ':!*test*' ':!*__tests__*' ':!e2e/*' ':!*.json' | grep -nE '^\+[^+]' | grep -iE "already (work|did)[a-z]* (this|the same) way|(matches|equals|is the same as|in step with|same (number|figure|total|amount|tax) as) (the |what the )?[A-Za-z-]+ ?(screen|view|tab|page|report|tablet|receipt|check)s?([^a-z=]|\$)"`;
+  (b) standing claims in the files it touches (also read two-line comments):
+  `git grep -niE "the [a-z]+-[a-z-]+( \`?[a-z_]+\`?)? (arithmetic|math|totals?)|same (number|figure|total|amount|tax) as (the )?[a-z]+-[a-z-]+" HEAD -- $(git diff --name-only <base>..HEAD -- . ':!*test*' ':!*__tests__*' ':!e2e/*' ':!*.json') '*app-doc*' ':!*.json' ':!*test*'`.
+  Read each hit against the new arithmetic. *Why: be1be56e's App-Doc `k.order-money-removed-lines`
+  (`manifest.ts:472`) said "The table tablet and Tables views already worked this way" — true for the dishes,
+  not for the tax that 6e08542a then prorated; 30382644 rewrote it ("…but they keep the tax as placed"). Core
+  6e08542a changed the net money to take the removed lines' tax share while `owner_insights.py:34` and
+  `owner_orders.py:22-23` still called it "the table-activity arithmetic" (reviewer P3).*
 - **D10 A webapp change to a control or flow a deployed canary drives ships with the canary change in the
   SAME release, and its commit names that canary commit and the push order** (2026-12-06, Avi;
   `canary-not-moved-with-webapp`; generalises D1, from STR-900). When a webapp diff changes what a
@@ -1709,6 +1770,24 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   brief rule has no fix commit, so "run it on the fix" alone did not reach it; the fix (canary 098aa68)
   recorded "Known-good negative controls (must NOT fire)" next to the hit. Dry-run: a scratch message with
   only round 1's A6(a) brief-check paragraph prints it (hits=1 controls=0); canary 098aa68 prints nothing.*
+  **A trigger that reads prose is mutation-tested and run against every spelling in history** (2026-12-13, Avi;
+  `checklist-trigger-false-positive`, recurring; from the 2026-12-13.7 rounds). For each new or changed
+  trigger that reads commit-message, doc or brief PROSE (a `git log --format=%B` pipe, a brief quote, a doc
+  line), the commit message records (1) a MUTATION on the commit that records it: delete each recorded
+  control, and separately each hit marker, and show the trigger's count change (a control or hit whose removal
+  changes nothing is not load-bearing); and (2) a SPELLING CENSUS: every way the trigger's token is already
+  written in the repos' history, `for r in <QRate checkouts>; do git -C $r log --format=%B origin/<default>; done | grep -oiE '<token and its variants>' | sort | uniq -c`,
+  with the trigger shown to match each spelling that means the same thing, or a reason it need not. Missing
+  either ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- .claude/review/checklist.md | grep -nE '^\+.*(git log --format=%B|<suite quote>|<brief|git diff [^|]*-- docs/|app-doc|comment)'`
+  (it also catches triggers that read App-Doc text or code comments)
+  — any hit, then `git log --format=%B <base>..HEAD | grep -ciE 'mutat'` and
+  `git log --format=%B <base>..HEAD | grep -ciE 'spelling|census'`; either 0 is the finding. *Why: the first
+  2026-12-13.7 G16 trigger counted only the exact tokens `known-good:` and `(hit)`, so it flagged its own fix
+  canary 098aa68 (written "Known-good negative controls") and missed `(hit;` / `(hit,`; deleting one control
+  line left the count unchanged because another token covered it (reviewer P2 and P3, rounds 1 and 2). Dry-run:
+  on canary 098aa68 (which added the A6(a) brief and A6(c) message triggers) the mutation and census counts are
+  0 and 0 (hit).*
   **Run grep triggers against `origin/main` too** (same date and source). A trigger that greps code is also
   run against the target repos' `origin/main`, and the message shows that it matches each form the
   construct takes there today (e.g. `?? '9901'`, `Number(env) || 9950` and `Number(env ?? "9903")` for a
