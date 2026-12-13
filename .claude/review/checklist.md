@@ -525,6 +525,18 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   finding. *Why: f1c81f9c's `router.replace('…&tab=qr')` was a no-op on the static-export page hard-loaded
   with `?tab=` while unit tests that modelled the router passed; b5605e74's harness made `useSearchParams`
   follow `pushState`, an assumption only a real build can confirm.*
+  **Amendment (2026-12-13, Avi; from owner 2b5f6296, the Uber Eats sign-in return page):** a page an
+  EXTERNAL site redirects back to (OAuth / sign-in return, payment return, any `*oauth*`, `*callback*`,
+  `*return*`, `*redirect*` route) is proven BEFORE the push by a Playwright run against a local build of the
+  static export (`next build` output served locally, the partner's redirect simulated by loading the return
+  URL with the query it sends, core routes stubbed with `page.route`), saved with its log path and the
+  build's sha. A post-deploy live transcript is still wanted but does not by itself satisfy C12 for these
+  pages. Missing ⇒ **P2**. **Trigger:**
+  `git diff --name-only <base>..HEAD | grep -E '(^|/)app/.*(oauth|callback|return|redirect)[^/]*/page\.tsx$|(^|/)lib/.*(oauth|callback|connect-session|link-session|return)[^/]*\.tsx?$' | grep -vE '__tests__|\.test\.'`
+  (the return page, or a helper that builds its return / back path) — on any hit, the brief must cite that
+  local-build run. *Why: 2b5f6296's return page and its
+  `router.replace` to Integrations were proven only with `vi.mock('next/navigation')`; two earlier rounds
+  shipped a return that dropped the restaurant scope, which a real build would have shown at once.*
 
 - **C13 A tablet write into a phone-paired slot that the server did not tap keeps the stale-pin release**
   (2026-12-03, Avi; `slot-pin-stale-consumes-phone-slot`, recurring; from waiter f6f11d5 / af57a2e). Waiter
@@ -868,6 +880,44 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   calls the same helper. *Why: 29cebd8a built the restaurant's own-groupings set from
   `str(uuid.UUID(str(g)))` but stamped the option with `str(g_id)`, so an Uber group id echoed upper-case,
   braced or without hyphens missed the lookup and the order line lost its grouping link silently.*
+
+- **D19 A core refusal that does not mean "your QRate session is dead" never answers 401, and 403 only
+  for a role / permission refusal** (2026-12-13, Avi; `cross-repo-handler-contract`, recurring; from
+  qrate-core 2881e908, fixed in 8619447f, test `test_no_merchant_refusal_uses_401_or_403`; owner caller test
+  `owner-ubereats-connection-wrapper.test.ts`). The owner webapp's shared client treats ANY 401 as an
+  expired QRate session (clears the token, signs the user out) and toasts every 403 as a permission error
+  (`packages/owner-api/src/owner-client.ts`); read the CALLING app's own wrapper for what it does (the
+  waiter tablet session, `apps/waiter/src/lib/auth/tablet-session.ts`, locks only on its
+  `SESSION_END_CODES`, so a bare 401 does not sign a tablet out). So a core route that
+  refuses for a reason of its OWN — a partner token expired or was refused (Uber, Clover, Stripe, Plaid), a
+  signed state is stale or for someone else, a resource is not the caller's to act on at the partner — uses
+  400 / 404 / 409 / 422 / 502 with a stable `error` code, never 401; and 403 only when the QRate caller lacks
+  the role or permission. A non-session refusal on 401 ⇒ **P1** when a webapp whose wrapper signs out on 401 calls the
+  route (the user is signed out of QRate instead of seeing the message), else **P2**; a non-permission refusal on 403 ⇒ **P3**
+  (a misleading permission toast). The webapp caller test feeds core's exact body and status through the
+  REAL fetch wrapper (D16(b)) and asserts no sign-out. **Trigger (core diff):**
+  `git diff <base>..HEAD -- backend ':!**/tests/*' | grep -nE '^\+.*[^0-9](401|403)([^0-9]|$)' | grep -vE 'insufficient_role|status(_code)? *== *40[13]'`
+  — for each hit, read why the route refuses: QRate auth / role ⇒ fine; anything else ⇒ the finding.
+  *Why: 2881e908 answered `reauth_required` (the stored Uber merchant token expired) with 401, so an owner
+  pressing Disconnect a token-lifetime after connecting would have been signed out of QRate instead of
+  shown "Sign in with Uber"; `state_mismatch` / `store_not_yours` on 403 double-messaged with the
+  permission toast. Every unit test mocked the service, so it passed two reviews.*
+
+- **D20 Every sibling-repo sha a commit message names is on that sibling's origin default branch**
+  (2026-12-13, Avi; `stale-commit-message-after-rebase`, recurring; from qrate-owner-webapp bb8de558,
+  corrected before push in 2b5f6296). A commit message that names another repo's commit — a `[DEPLOY FIRST]`
+  / "needs core <sha> on dev" dependency, "types regenerated from <repo> <sha>", "canary <sha> covers this",
+  "admin <sha> syncs the steps" — names a sha that `git -C <sibling> merge-base --is-ancestor <sha>
+  origin/<default>` confirms, after `git -C <sibling> fetch origin`. A sha that only exists in a local
+  checkout (left behind by a rebase or an amend) ⇒ **P2** when it is the deploy-order dependency (whoever
+  checks the order or rolls back looks for a commit that is not on main), else **P3**. Also check the
+  message's own numbers against the diff (versions, test counts, "regenerated from"). **Trigger:**
+  `git log -1 --format=%B HEAD | grep -oiE '\b(qrate-)?(core|owner|admin|patron|waiter|canary|recommender|copilot|payments?|shared|shared-design|wine|landing|pos|online|drinks|delivery|table-device|fw|sim|brain|customer-service|engineering-team)[a-z-]* [0-9a-f]{7,40}\b'`
+  — for each hit, map the name to its checkout and run the `merge-base --is-ancestor` check; not an
+  ancestor ⇒ the finding. Exempt: a sha the message itself cites as evidence that it is NOT on origin
+  (a G16 dry-run naming the stale sha that motivated a rule, "… → not an ancestor"). *Why: bb8de558's message named core 7370fdb0 as the deploy-order dependency and
+  type source; 7370fdb0 had been rebased to 8619447f on core main and existed only in a local checkout
+  (dry-run: `merge-base --is-ancestor 7370fdb0 origin/main` → not an ancestor).*
 
 ### Release trains
 
