@@ -115,6 +115,26 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   round, core's gate commit 50926d9a landed on b54f1d96, whose run f521b56b had CI `Succeeded` at 14:42:51
   while Deploy-Dev was still running; the push went at ~14:43 (its own run ed0058e2 started 14:43:08) and
   f521b56b then `Failed` at 14:55 in the post-deploy step.*
+  **Key the batch and the health list by ORIGIN REMOTE, not folder name** (2026-12-13, Avi;
+  `gate-sync-upstream-moved-ci-in-flight`, recurring). Build the sync batch and the health list from
+  `git -C <dir> remote get-url origin`, one row per remote (pipeline `qrate-cicd-<remote repo name>-dev`),
+  never from directory names: the workspace holds aliases, other clones and worktrees of the same remote
+  (e.g. `qrate-patron-webapp-payments` and `wt-room-flash` → `QRateCore/qrate-patron-webapp`,
+  `qrate-table-device-sim` → `QRateCore/qrate-table-device`). A remote excluded for an unfinished or red dev
+  run is excluded under EVERY local alias; an alias row that says "no dev pipeline" for a remote that has one
+  leaves that remote unchecked (**P1** when its run is red or in flight, as in A6(b)). Right before pushing
+  each repo, re-run `git ls-remote origin refs/heads/<default>`; for any remote whose default branch moved
+  since the health list was taken, cite the new tip's dev run (execution id + status) as the re-check rule
+  above says: only a WHOLE execution that is `Succeeded` counts (CI green alone does not, 2026-12-06), so
+  otherwise wait. Read the run's `GitHub-Source` revision, not `sourceRevisions[0]`: webapp pipelines also
+  carry a `Core-Spec-Source` revision (a qrate-core sha). **Trigger:**
+  `for d in <every dir in the batch>; do git -C "$d" remote get-url origin; done | sort | uniq -d` (any output
+  is an alias pair: collapse it to one row) and, per row, `git ls-remote <remote> refs/heads/<default>`
+  against the health-list sha. *Why: in a 2026-12-11 sync the builder left qrate-patron-webapp out because
+  its dev run 4412475b was `InProgress` on base 3d16f45e, but kept the `qrate-patron-webapp-payments`
+  checkout (the same remote) in the batch as "no dev pipeline", which would have pushed onto the unchecked
+  patron tip (reviewer P1). Dry-run 2026-12-13 over the workspace's QRate checkouts: the trigger prints
+  `git@github.com:QRateCore/qrate-patron-webapp.git` and `git@github.com:QRateCore/qrate-table-device.git`.*
 - **A6t Timing-budget reds under load** (2026-11-16, Avi; trap `full-suite-red-perf-budget-under-load`,
   recurring). A timing-budget test (a perf budget such as "renders in <200 ms", or a 5 s test timeout)
   that fails ONLY in a saturated full run is rerun ON ITS OWN at the same HEAD, on a machine that is not
@@ -599,12 +619,60 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   tests mounted `PicturesButton` directly and passed. Fixed in f1dccfa (moved to MenuScheduleTab). Dry-run
   2026-12-13: `1d6cc494..51970ef` prints `UNREACHED apps/admin/src/app/restaurants/detail/MenuTab.tsx`;
   `1d6cc494..f1dccfa` prints nothing.*
+- **C17 A screen state read once per page is re-checked before the action core can refuse** (2026-12-13, Avi;
+  `client-shows-action-server-refuses`, recurring; from qrate-patron-webapp 706b2932 / e23ef65c, fixed in
+  5a29eb0f). When a screen state comes from a read cached once per page (a scan, verify, eligibility or stay
+  check: a hook with mount-only deps, a module-level cache, a `settled` flag), the review names WHEN it is
+  re-read. If core can refuse the next action (place order, pay, join) while the cached state still says OK,
+  the client either (a) re-checks right before that action, or (b) routes core's refusal code for that action
+  to the screen the fresh state would have shown (a typed error that flips the cached state), with a test that
+  feeds core's exact status and body and asserts that screen. A toast or inline error alone is not (b).
+  Neither ⇒ **P3**; **P2** when the refusal reaches the user only as a generic error with no way forward.
+  **Trigger:**
+  `git diff --name-only <base>..HEAD -- . ':!*__tests__*' ':!*.test.*' ':!e2e/*' | grep -iE '(^|/)use[A-Za-z]*(verif|scan|check|eligib)[A-Za-z]*\.tsx?$'`;
+  for each hit, list the refusal codes core returns on the next action's route
+  (`git -C qrate-core grep -nE "'error': *'[a-z_]+'" origin/main -- <route file>`), and for each code that
+  contradicts the cached state run `git grep -nE '<code>|<its typed error>' HEAD -- <the component that
+  performs the action>`; no hit ⇒ the finding. *Why: `useVerifiedRoom` caches the room check per page (a
+  delisted room with a held stay kept the in-room checkout; the `stay_id` poll passes the room list on
+  purpose), while core refuses Place order with 404 `room_not_listed` (`diner_orders.py`). The guest built a
+  cart, saw a plain error, and only a reload reached the close-out. Dry-run 2026-12-13: the trigger prints
+  `src/lib/diner/useVerifiedRoom.ts` for both 706b2932 and e23ef65c; `git grep -nE
+  'room_not_listed|RoomNotListed' e23ef65c -- src/components/menu-layouts/core/KarRunningOrder.tsx` prints
+  nothing (hit); at 5a29eb0f it prints the `RoomNotListedError` import and the catch at line 3711 that calls
+  `markRoomNotListed` (no hit).*
 ## D. Cross-repo contracts
 
 - **D1 Serve/status state machine** (core + waiter + canary) changes together — `groupKeyForItem`,
   "Enter in POS"/"Mark Served", serve testids. Canary follow-up required (in the same release: D10).
 - **D2 Deploy order** stated: core `[DEPLOY FIRST]` → webapps `[DEPLOY SECOND]`. A webapp change that
   calls a new core route must not ship before core reaches the env.
+  **A `[DEPLOY SECOND]` diff waits until its `[DEPLOY FIRST]` sha is in a `Succeeded` dev run** (2026-12-13,
+  Avi; `deploy-second-behind-blocked-core`, recurring). When a webapp diff depends on an upstream sha (its
+  commit says `[DEPLOY SECOND]`, or names the `core <sha>` it needs), the brief cites the upstream's dev
+  execution: id, `Succeeded`, and a `GitHub-Source` revision that contains the dependency
+  (`git -C <upstream> merge-base --is-ancestor <dep sha> <run source sha>`, exit 0). A dependency that is
+  still in review, BLOCKed, only in a local checkout, or only in a run that is not `Succeeded` ⇒ the webapp
+  verdict is **BLOCK (P1)**, even when the webapp diff itself is clean; re-review once that run is cited
+  (run id + a source sha containing the dependency). Ahead of core, the webapp calls a route that does not
+  exist yet or, worse, the OLD contract, which does something else. A rebased upstream sha counts only through
+  its rebased commit, and the message is corrected to name it (D20). **Trigger:**
+  `git log --format=%B <base>..HEAD | tr '\n' ' ' | grep -oE '\[DEPLOY SECOND\]|(qrate-)?core [0-9a-f]{7,40}'`
+  (the `tr` joins a name and sha that a wrapped line split); apply D20's exemptions to the shas it prints (a G16
+  "→ not an ancestor" citation, a token followed by a run status, a token that prefixes one of the upstream's dev pipeline
+  execution ids); a dependency sha `cat-file -e` rejects is BLOCK, not exempt (it cannot be shown on dev,
+  and a fresh clone rejects a local-only sha the same way); and scope it
+  to the dependency the diff itself relies on, not every sha the message quotes; for each named
+  sha, `git -C qrate-core fetch origin && git -C qrate-core merge-base --is-ancestor <sha> origin/main`, then
+  `aws codepipeline list-pipeline-executions --pipeline-name qrate-cicd-qrate-core-dev --profile qrate-breakglass`
+  for a `Succeeded` execution whose `GitHub-Source` revision contains it. *Why: the waiter (2026-12-05,
+  `useSendOrder.ts`) started sending guest/seat on Whole Table lines behind core 3ae052d6 while that core
+  change was BLOCKed; on old core those lines bill to the guest's share. The patron guest abandon-cancel
+  (2026-12-11, reviewer P1, recurring) needed core bd035efe (guest-aware `POST /cancel`), BLOCKed and not on
+  origin, so on dev the patron got a 401 and resumed a stale attempt. Dry-run 2026-12-13: patron a95e77f6
+  (on origin, `[DEPLOY SECOND]`) names `core 01706c05`; `git -C qrate-core merge-base --is-ancestor 01706c05
+  origin/main` → not an ancestor (core landed it as a7e25161, committed 2026-12-12 01:45 −05:00, after
+  a95e77f6's 2026-12-11 21:29 commit) (hit).*
 - **D3 WS `ServerMessage` union is closed** — a new message type needs both ends.
 - **D4 Optional request fields that change server behaviour** (2026-11-16, Avi; trap
   `optional-param-silent-fallback`). When a diff adds an optional request field or query param whose
@@ -912,10 +980,16 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   checkout (left behind by a rebase or an amend) ⇒ **P2** when it is the deploy-order dependency (whoever
   checks the order or rolls back looks for a commit that is not on main), else **P3**. Also check the
   message's own numbers against the diff (versions, test counts, "regenerated from"). **Trigger:**
-  `git log -1 --format=%B HEAD | grep -oiE '\b(qrate-)?(core|owner|admin|patron|waiter|canary|recommender|copilot|payments?|shared|shared-design|wine|landing|pos|online|drinks|delivery|table-device|fw|sim|brain|customer-service|engineering-team)[a-z-]* [0-9a-f]{7,40}\b'`
+  `git log -1 --format=%B HEAD | tr '\n' ' ' | grep -oiE '\b(qrate-)?(core|owner|admin|patron|waiter|canary|recommender|copilot|payments?|shared|shared-design|wine|landing|pos|online|drinks|delivery|table-device|fw|sim|brain|customer-service|engineering-team)[a-z-]* [0-9a-f]{7,40}( (Succeeded|Failed|InProgress|Stopped|Stopping|Superseded|Cancelled))?' | grep -viE ' (Succeeded|Failed|InProgress|Stopped|Stopping|Superseded|Cancelled)$'`
   — for each hit, map the name to its checkout and run the `merge-base --is-ancestor` check; not an
   ancestor ⇒ the finding. Exempt: a sha the message itself cites as evidence that it is NOT on origin
-  (a G16 dry-run naming the stale sha that motivated a rule, "… → not an ancestor"). *Why: bb8de558's message named core 7370fdb0 as the deploy-order dependency and
+  (a G16 dry-run naming the stale sha that motivated a rule, "… → not an ancestor"), and a pipeline
+  execution id in a health list (2026-12-13 fix): a token followed by a run status (`admin 180e8b8c
+  Succeeded …`), which the trigger drops, or one that is the prefix of an execution id of that repo's
+  dev pipeline (`aws codepipeline list-pipeline-executions --pipeline-name qrate-cicd-<repo>-dev`). A
+  token that `cat-file -e <sha>^{commit}` merely rejects is NOT exempt: a fresh clone rejects a
+  local-only sha too, which is exactly the finding. The `tr` joins a name and sha that a
+  wrapped line split ("Pairs with core\n01706c05"). *Why: bb8de558's message named core 7370fdb0 as the deploy-order dependency and
   type source; 7370fdb0 had been rebased to 8619447f on core main and existed only in a local checkout
   (dry-run: `merge-base --is-ancestor 7370fdb0 origin/main` → not an ancestor).*
 

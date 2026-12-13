@@ -88,7 +88,8 @@ that way: judge the diff on its own.
       the sha they cite). For a diff that touches only files no test, build or CI step reads (the
       `.claude/` gate files, the `.gitignore` lines sync_gate adds, docs), the CI stage result of the dev pipeline on the upstream tip counts,
       cited by pipeline execution id. A gate-only sync across repos must arrive with the builder's
-      per-repo health list (latest dev run + E2E-Dev per repo; red repos left out with a reason —
+      per-repo health list (latest dev run + E2E-Dev per repo, one row per ORIGIN REMOTE so a
+      remote left out is left out under every local alias; red repos left out with a reason —
       checklist A6); check it, and treat a missing list as P2. Remind the builder of A6's "re-check each
       tip right before its push": any repo whose `ls-remote` tip has moved since the list was taken, or
       whose listed run was not yet finished (`InProgress` counts as moved even with CI green), needs its
