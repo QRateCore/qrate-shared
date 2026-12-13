@@ -1172,6 +1172,20 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
 - **G13 An Owner App-Doc bump is checked against upstream's `DOC_VERSION`** (2026-11-15, Avi;
   `app-doc-version-collision`). Owner App-Doc bump ⇒ compare `DOC_VERSION` with current `origin/main` before
   PASS; if upstream bumped too, the builder rebases + regenerates both `app-doc-manifest.json` before review.
+  **Dry-run against the remote tip before review** (2026-12-12, Avi; `app-doc-version-collision`, recurring, from
+  the P&L follow-up review). Two changes that both raise `DOC_VERSION` from the same base to the same number
+  merge their identical `const DOC_VERSION` lines SILENTLY; git flags only the two CHANGELOG lines, and the
+  obvious "keep both" resolution leaves two entries for one version. Before asking for review, the builder fetches,
+  rebases (or dry-run merges) onto the remote tip and confirms its new `DOC_VERSION` is strictly above
+  upstream's and that upstream's CHANGELOG has no line for it; on a collision it renumbers (the next free
+  version, CHANGELOG line included) and regenerates the manifests. The reviewer re-runs the check. Collision
+  ⇒ **P3**. **Trigger:** for a diff that changes `<dir>/app-doc/page.tsx`'s `DOC_VERSION`, after
+  `git fetch origin <default>`: V = `git show HEAD:<dir>/app-doc/page.tsx | grep -oE "^const DOC_VERSION = '[0-9.]+'" | grep -oE "[0-9]+\.[0-9]+\.[0-9]+"`,
+  U = the same on `origin/<default>`; a finding if V is not strictly above U (`printf '%s\n' "$U" "$V" | sort -V | tail -1` is not V, or V = U), or if
+  `git show origin/<default>:<dir>/app-doc/page.tsx | grep -E '^ \*   [0-9]{4}-[0-9]{2}-[0-9]{2} · v<V> · '`
+  prints a line. *Why: owner 40a17e4 and the book-keeping "In use" change both took 1.398.0 on 2026-12-12;
+  the second builder (owner f5d752e, whose message still says "App-Doc 1.398.0") only caught it mid-rebase
+  and renumbered to 1.399.0.*
 - **G14 A submodule pointer names a commit already on the submodule's remote** (2026-11-19, Avi;
   `submodule-pointer-pushed-before-submodule`). Applies to ANY repo whose `.gitmodules` lists the moved
   submodule (owner/admin/waiter/pos `packages/shared`, owner/admin `packages/shared-design`, ...). Before
