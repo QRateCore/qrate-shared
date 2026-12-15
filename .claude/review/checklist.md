@@ -1592,6 +1592,39 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   request" to `canary: kar-service-call-roundtrip`; its note named only the host-stand / web-push parts as
   uncovered, and no step drives a check request. a91eb30 flipped W-9 "Seat a walk-in / set party size" to
   `canary: host-stand-seat`, which seats only a WAITLISTED party; 2ea77c2 moved it to `upgrade:`.*
+- **E21 Every assertion a canary step's journey claims has been watched RED, and the record names the ones
+  that have not** (2026-12-14, Avi; `canary-assertion-not-mutation-tested`, recurring — omds-11, kat-08,
+  kpcs-02, tle-00..06; rubric cardinal rule + E.2; from canary f8f620d, fixed in b1d04ed). For each step a
+  canary diff adds or edits (its `{ id: '<prefix>-NN-…'` manifest line in `src/config.ts`, letter-suffixed ids such as `mkor-02b` and hyphenated prefixes such as `sp-3ov-01` included, or its
+  `test('<prefix>-NN` body), every assertion that the step's `journey`, the spec header or
+  `docs/canaries/<key>.md` says the step checks has been seen RED at that step at least once: a mutation
+  (or a real defect, as a mutation-equivalent) that failed THAT step, with the other steps green. The commit
+  message, the brief or the doc (`step ids \`<prefix>-NN\`` line) records, per red: the step id, what was
+  mutated, the command (local `npx playwright test --project=<key>` at a sha, or an ECS task id per E15) and
+  the failing message, written `M<n> <what> → <id> "<message>"` (also `-> <id>`, `red at <id>`,
+  `<id> red`). An assertion that was never seen red is named, with its step id (`cbg-00/01` lists count,
+  `tle-00..06` ranges do not), AFTER the words `Not mutation-proven:` (or `not yet mutation-proven` /
+  `not mutation-tested`) in the doc; only the text after them counts, so "tlds-00/01/04 green in that run"
+  earlier in the bullet is not a disclosure. Disclosed there ⇒ **P3** (the reviewer lists it as deferred);
+  undisclosed ⇒ **P2**, the same when a "mutation-proven" / "mutation-tested" / "mutation-checked" claim
+  (doc status, `KNOWN_EXCEPTIONS`, `coverage/journeys.yaml` note, message) covers a step range or the whole
+  canary while a step in it has no red of its own: a canary that cannot go red on its journey is
+  decoration, and the claim tells the next reader it can. A journey clause with NO assertion
+  behind it is A7's canary finding: run that too. `-teardown` steps are E13/E18's. **Trigger** (bash, in
+  qrate-canary; prints each added or edited step with neither a red record nor a disclosure):
+  `for id in $(git diff <base>..HEAD -- src/config.ts | grep -oE "^\+[[:space:]]*\{ *id: *'[a-z0-9_]+(-[0-9]*[a-z][a-z0-9_]*)*-[0-9]{2}[a-z]?-[a-z0-9-]+'" | grep -oE "[a-z0-9_]+(-[0-9]*[a-z][a-z0-9_]*)*-[0-9]{2}[a-z]?-[a-z0-9-]+" | grep -v -- '-teardown$' | grep -oE '^[a-z0-9_]+(-[0-9]*[a-z][a-z0-9_]*)*-[0-9]{2}[a-z]?'); do p=${id%-*}; n=${id##*-}; i="$p-([0-9]{2} ?[/,] ?)*$n"; d=$(git grep -lF "step ids \`$p-NN\`" HEAD -- docs/canaries/ | sed 's|^[^:]*:||'); t=$({ git log --format=%B <base>..HEAD; [ -n "$d" ] && git show HEAD:"$d"; } | awk 'NR>1 && /^[[:space:]]+[^-[:space:]]/ {b=b" "$0; next} NR>1 {print b} {b=$0} END {print b}'); r=$(printf '%s\n' "$t" | grep -iE "red|fail|mutat|(^|[^a-z])m[0-9]+[a-z]?([^0-9a-z]|$)" | grep -ciE "((→|->|reds? (at|in)|failed at)[[:space:]*\`]*(the )?$i|(^|[^a-z0-9_])$i[\`*]*[[:space:]]+((is|was|went|turned) )?(red|fails|failed))([^0-9]|$)"); u=$(printf '%s\n' "$t" | awk '{l=tolower($0); if (match(l, /not (yet )?mutation[- ](proven|tested)/)) print substr($0, RSTART)}' | grep -cE "(^|[^a-z0-9_])$i([^0-9]|$)"); [ "$r" -eq 0 ] && [ "$u" -eq 0 ] && echo "NO RED RECORD: $id (doc ${d:-none})"; done`
+  — add the brief's records by hand, and the steps whose `test(` body changed with no manifest change (read
+  the spec diff's hunks). Each printed id is the finding; for each id NOT printed, read its journey clause by
+  clause against its red records and `Not mutation-proven:` line (one red does not prove a step's other
+  assertions). Claims to check:
+  `git diff <base>..HEAD -- docs/canaries/ src/__tests__/schedule-coverage-guard.spec.ts coverage/journeys.yaml | grep -niE '^\+.*mutation[- ](proven|tested|checked)' | grep -viE 'not (yet )?mutation[- ](proven|tested)'`
+  — a claim line is the P2 only when the step range or canary it covers holds an id the loop printed.
+  *Why: f8f620d's doc, `KNOWN_EXCEPTIONS` entry and journeys.yaml note said "tle-00..06 green +
+  mutation-proven", but its mutations M1-M6 turned only tle-02..06 red, and in tle-03 / tle-05 only the
+  phone's `/diner/check` assertion; the table-activity and owner-order assertions, and tle-00 / tle-01, were
+  never seen red. b1d04ed added the `Not mutation-proven:` line naming them. Same trap: owner-mobile-dine-in
+  omds-11 (2026-11-17), kat-08 and kpcs-02 (2026-12-10, kpcs's `KNOWN_EXCEPTIONS` claimed the phone group
+  mutation-tested).*
 
 ## F. Firmware (qrate-table-device)
 
