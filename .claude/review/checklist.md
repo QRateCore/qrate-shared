@@ -832,6 +832,38 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `process.env.E2E_TEST_TABLE_ID_SOLO ?? '9901'` (50 lines), waiter
   `Number(process.env.E2E_TEST_TABLE_NUMBER ?? "9903")` (2 lines). None carries a CI branch, so each is
   a finding the next time its spec is edited.*
+- **C21 An error is shown to the user ONCE — never as a wrapper toast AND the caller's own message for the same
+  failure** (2026-12-15, Avi; `double-toast-inline-error`, recurring — fifth time; from qrate-owner-webapp
+  90453d51). An HTTP wrapper that raises its own toast for a status — today only qrate-owner-webapp's:
+  `ownerClient`, `ownerApiClient`, `recommendationClient` and `recommendationApiClient` toast 401 / 403 / 429 /
+  5xx, `ownerClientInlineErrors` toasts 401 / 403, `paymentsClient` toasts 401 / 5xx (read the wrapper at HEAD;
+  the list moves) — must not ALSO have its caller show an inline, page or own-toast message for that status, and
+  must stay quiet where the screen is designed to show nothing (a card hidden on 403, a background poll). For every
+  call the diff adds or changes that answers such a status with its own message or with a designed silence, the
+  call either (a) goes through a client or option that does not toast that status (`ownerClientInlineErrors` for
+  429 / 5xx; an axios `validateStatus` that resolves it, as `owner-pos-auth-service.ts` `allow403` does; a plain
+  `fetch`, as `scheduleReplies.ts` does since 5d22e4ff), or (b) drops its own message so the wrapper's toast is the
+  one. A unit test feeds that status through the REAL wrapper (not a mock of it) and asserts exactly one message.
+  Double message ⇒ **P3**; **P2** when it fires with no user action (page load, a background poll) or where the
+  design shows nothing. **Trigger** (bash):
+  `for f in $(git diff --name-only <base>..HEAD -- apps packages src ':!*.test.*' ':!*__tests__*' ':!e2e/*' ':!*client.ts' | grep -E '\.tsx?$'); do i=$(git show "HEAD:$f" 2>/dev/null | perl -0ne 'while(/import\s+(?:type\s+)?\{([^}]*)\}\s*from/g){$x=$1;$x=~s/\s+as\s+\w+//g;print "$x\n"}' | tr ',' '\n' | tr -d ' \t' | sort -u); c=''; echo "$i" | grep -qxE 'ownerClient|ownerApiClient|recommendationClient|recommendationApiClient' && c='401|403|429|5[0-9]{2}'; echo "$i" | grep -qx ownerClientInlineErrors && c="${c:+$c|}401|403"; echo "$i" | grep -qx paymentsClient && c="${c:+$c|}401|5[0-9]{2}"; [ -n "$c" ] && git show "HEAD:$f" | grep -nE "[Ss]tatus[A-Za-z]*(\([^)]*\))?\)? *(===|==|>=) *($c)([^0-9]|$)|case ($c):" | sed "s|^|$f:|"; done`
+  — it reads each touched file's imported client (aliases resolved: `ownerClientInlineErrors as ownerClient`
+  counts as the inline-errors client) and prints every branch on a status THAT client toasts. Each printed line is
+  the finding unless the call it serves opts the status out as in (a). It does not see a component that branches on
+  a status or code carried by a service's error, nor a blanket `.catch` silence: read those by hand for every
+  component the diff touches that calls a service built on one of these clients. *Why: in 90453d51 the Floor
+  layout service reads through `ownerClientInlineErrors as ownerClient`, which still toasts "You don’t have
+  permission to perform this action." on a 403, while `floorLayoutErrorMessage` turns the same 403 into "Only the
+  restaurant owner or a manager can change the floor layout." on the page (reviewer P3, 2026-12-15). Earlier hits:
+  bank feed f5373739 / 39bc5d60 (403 hidden card and 429 / 5xx shown on the card, toasted too), Staff schedule
+  replies 84d65de6 (a background poll toasting 403 on every page, P2; fixed in 5d22e4ff with a plain `fetch`),
+  Book-keeping 503 `file_store_unavailable` (moved to the inline-errors client in 71f9ac33), Online Orders v6
+  4e414f18 (alerts test 503). Dry-run: the trigger on 90453d51 (`<base>` 90453d51^) prints
+  `apps/owner/src/lib/api/owner-floor-layout-service.ts:41` (hit) and not line 42 (`status === 429`, which the
+  inline-errors client does not toast); on 4e414f18 it prints `owner-online-ordering-service.ts:142`
+  (`r?.status === 503`, `ownerApiClient`). Control: a scratch commit on 90453d51 that drops the 403 sentence
+  prints nothing (no hit). On owner `origin/main` (90453d51, whole tree) it prints 27 lines in 16 files;
+  they are each a finding the next time that file is edited, unless an opt-out as in (a) covers the call.*
 ## D. Cross-repo contracts
 
 - **D1 Serve/status state machine** (core + waiter + canary) changes together — `groupKeyForItem`,
