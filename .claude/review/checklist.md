@@ -1310,6 +1310,68 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   refusal on an existing route), owner `customersErrors.ts:13` (`code === 'not_found' || status === 404`,
   either one) and owner `support.ts:64` (treats the absent route as unavailable).*
 
+- **D25 A safety verdict that cannot read its data hides at least as much as one that can** (2026-12-15, Avi;
+  `fail-open-default-on-read-error`; from patron af06a4e2, fixed in 70519e6e — local shas of the patron D&A
+  batch, not yet on patron main on 2026-12-15; af06a4e2 was later rebased as 6252060d, same patch-id). When a diet, allergen or other
+  safety/filter verdict has a FAILURE path — the data it judges by (the owner's dietary vocab, the catalog,
+  the diner's profile, a member's tags) failed to load (429 / 5xx / offline), is still loading, or came back
+  empty — that path is replayed against the success path for EVERY option the verdict knows (each diet class,
+  each dietary token, each allergen alone) on real menus (dev Anant at least, as in D14), and for every option
+  the set it hides on failure CONTAINS the set it hides on success ("visible on failure but hidden on success"
+  = 0). The proof is a unit test that loops over every option, or a replay recorded in the commit message
+  with the per-option counts. A safety check that cannot load its data refuses; it never passes, and it
+  never falls back to a narrower mapping (e.g. gluten-free mapped only to wheat when the vocab is null).
+  A failure path that hides less for some option ⇒ **P2**; **P1** when that option is an allergen the diner
+  holds (a dish carrying it becomes visible or addable). No replay or loop test ⇒ **P2**.
+  **Trigger** (`<code>` = `-- . ':!*.test.*' ':!*__tests__*' ':!*/tests/*' ':!*.spec.*'`):
+  scope, every hit read: `git diff <base>..HEAD <code> | grep -E '^\+' | grep -niE '(vocab|catalog|profile|allerg|diet|halal|filter|menu)[A-Za-z]*(Failed|Loading|Error)\b|(vocab|catalog|profile|allerg|diet|halal|filter|menu)[A-Za-z]* *\?\? *null'`
+  — each hit is a failure or loading branch of a verdict's input; name the replay or loop test for it.
+  Mechanical finding form (a verdict handed a null input with no failure flag, so it runs its success
+  logic on nothing):
+  `git diff <base>..HEAD <code> | grep -E '^\+' | grep -nE '(^|[^.A-Za-z_])([a-z][A-Za-z]*(Seed|Filters?|Clash|Verdict|Passes|Allowed|Safe|Guard)[A-Za-z]*|[a-z_]+_(seed|filters?|clash|verdict|passes|allowed|safe|guard)[a-z_]*)\(.*(\?\? *null *[,)]|[(,] *(null|None) *[,)])' | grep -viE 'fail|error|loading'`
+  — each hit is the finding unless the callee is shown to treat that null as "refuse" for every option.
+  *Why: af06a4e2 seeded the Kar filters with `vocab = null` when `/diner/dietary-options` failed
+  (`resolveKarProfileSeed(profileDiet, filterOptions, ownerVocab ?? null, …)` in KarMenu and
+  `resolveKarProfileSeed(profile, NO_OPTIONS, null, tags)` in karDietClash), which ran the success mapping
+  with no owner rows, so a gluten-free diner was mapped only to the wheat allergen and saw dishes the
+  success seed hid (reviewer P2). 70519e6e passes `{ vocabFailed }` and seeds the UNION of every success
+  path; its replay on dev Anant (191 dishes) and Farm + Oak (284), all 15 options, found 0 dishes visible
+  on failure but hidden on success. Dry-run: on af06a4e2 the scope trigger prints 3 lines and the finding
+  form 2 (KarMenu.tsx and karDietClash.tsx, the two calls above) (hit); on the fix 70519e6e the scope trigger
+  prints 6 and the finding form 0 (both calls now carry `vocabFailed`). On `origin/main` (`git grep` of the
+  same patterns over the tree, minus tests, `.d.ts`, `.json`, `.md`) the scope pattern matches 17 patron /
+  5 owner / 2 waiter / 0 online / 0 core lines, and the finding form matches 1: owner `LiveOrders.tsx:113`
+  `setFilter(f); setRejecting(null);` (a state setter, not a verdict). Array `.filter(` and `?? []` are
+  excluded on purpose: they matched 18 non-verdict lines across the repos.*
+
+- **D26 A client verdict on REPLAYED members judges each member with the dish sheet's member rules** (2026-12-15,
+  Avi; `reorder-replays-unjudged-members`; from patron af06a4e2, fixed in 70519e6e, as in D25). Order again, reorder,
+  past-visit "Again", "Add one for me" and any other door that re-adds a recorded line replays that line's
+  members (sides, add-ons, a choices dish's picks and included items). Its verdict judges each member exactly
+  as the dish sheet would when the diner picks it there: in patron, `useKarCompositionOptions` —
+  `CHOICES_MEMBER` (`untaggedFailsHalal`) for a CHOICES dish's picks, `PLAIN_MEMBER` for add-ons and a plain
+  dish's groups, a spice level never diet-judged, and a member id the payload does not carry fails closed. A
+  replay verdict with its own member rules (plain rules for a choices pick, or skipping members) ⇒ **P2**;
+  **P1** when the difference lets a member carrying an allergen the diner holds be added. The diff carries a
+  unit test per member kind (choices pick, add-on, spice) that the replay verdict and the dish sheet agree.
+  **Trigger** (`<code>` as in D25): scope, every hit read:
+  `git diff <base>..HEAD <code> | grep -E '^\+' | grep -niE 'reorder|order.?again|past.?visit|replay|memberIds'`
+  — for each hit that decides whether a replayed line may be added, name the dish sheet's rules it uses.
+  Mechanical finding form (the member predicate called with its default, plain options):
+  `git diff <base>..HEAD <code> | grep -E '^\+' | grep -nE 'memberPassesFilters\(([^,()]+,){4}[^,()]+\)'`
+  — each hit is the finding when the member can be a choices pick; read wrapped calls
+  (`grep -nE 'memberPassesFilters\([^)]*$'`) by hand.
+  *Why: af06a4e2 added the replay verdict to karDietClash with
+  `!memberPassesFilters(id, members, a.diet, a.dietary, a.allergens)`, so an untagged pick of a choices dish
+  passed Halal on Order again while the dish sheet hid it (reviewer P2). 70519e6e sorts the grouping's
+  members into picks / add-ons / spice and passes `choices && picks.has(id) ? CHOICES_MEMBER : PLAIN_MEMBER`.
+  Dry-run: on af06a4e2 the scope trigger prints 30 lines and the finding form 1, karDietClash.tsx
+  `!members.has(id) || !memberPassesFilters(id, members, a.diet, a.dietary, a.allergens));` (hit); on the fix
+  70519e6e the scope trigger prints 5 and the finding form 0 (the call wraps onto the options line). On
+  patron `origin/main` the finding form matches 1, `lib/preferences/memberDietaryFilter.ts:65` (`memberAllowed`,
+  the legacy CompositionPage's ADD-ON filter: plain rules are the dish sheet's rules for add-ons, so not a
+  finding); waiter, owner, online and core have no `memberPassesFilters`.*
+
 ### Release trains
 
 - **R1 Trains carry test de-flakes** (2026-11-16, Avi; trap `full-suite-red`). A train cut from a prod
