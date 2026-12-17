@@ -1403,6 +1403,43 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   patron `origin/main` the finding form matches 1, `lib/preferences/memberDietaryFilter.ts:65` (`memberAllowed`,
   the legacy CompositionPage's ADD-ON filter: plain rules are the dish sheet's rules for add-ons, so not a
   finding); waiter, owner, online and core have no `memberPassesFilters`.*
+- **D27 Every patron / admin push re-checks its generated core types against core `origin/main`, even when the
+  diff does not touch them** (2026-12-16, Avi YES 2026-12-16; `generated-types-stale-after-spec-change`,
+  recurring; from patron e596e7c2, the tip-presets commit the reviewer blocked, pushed as 533280c0). The dev
+  deploy of qrate-patron-webapp and qrate-admin-webapp runs the OpenAPI stale-types gate (qrate-core
+  `infrastructure-cdk-cicd/lib/cicd-openapi-types-gate.ts`): it regenerates the types from core `main`'s
+  `docs/openapi/` at deploy time and fails Deploy-Dev on any difference. Core main moves under a webapp diff
+  that never edits the types, so D22 (which fires only on an edited `.d.ts`) does not see it. On EVERY push to
+  those two repos, regenerate from core `origin/main` (plus the batch's core commits when core is in the batch,
+  as in D22) and diff the committed file. Any differing line ⇒ **P1**: the builder runs
+  `npm run generate:types` against a freshly fetched core main and commits the result. **Trigger:** the repo
+  is qrate-patron-webapp (`F=src/lib/api/generated/diner-api.d.ts Y=diner-api.yaml`) or qrate-admin-webapp
+  (`F=apps/admin/src/lib/api/generated/admin-api.d.ts Y=admin-api.yaml`); then, with the
+  `openapi-typescript` version pinned in the repo's `package-lock.json` (7.13.0 in both today):
+  `git -C <core> fetch -q origin main && T=$(mktemp -d) && git -C <core> archive origin/main docs/openapi | tar -x -C "$T" && npx -y openapi-typescript@7.13.0 "$T/docs/openapi/$Y" -o "$T/gen.d.ts" >/dev/null && diff <(git show HEAD:"$F") "$T/gen.d.ts" | grep -c '^[<>]'`
+  — non-zero is the finding. *Why: patron e596e7c2 (tip presets) touched no generated file, but its
+  `diner-api.d.ts` was generated from core 2e874054 while core `origin/main` was 233a4a75 (3513b26d and
+  233a4a75 had changed `diner-api.yaml`): 353 differing lines, reviewer P1 on 2026-12-16; the builder rebased
+  onto patron 0286bf3f ("types from core main") and pushed 533280c0. Dry-run in the G16 commit message.*
+- **D28 An owner setting that reaches guests at payment time works on EVERY guest payment method, or the owner
+  page says where it does not** (2026-12-16, Avi YES 2026-12-16; `owner-setting-ignored-by-patron`,
+  recurring; from core ee79d65a / owner e981446a / patron 533280c0). A setting the owner makes that changes
+  what a guest is asked or charged when paying (tip presets and tipping on/off, gratuity, surcharges, service
+  charges, ...) takes effect on every guest payment method — today Stripe (`PayYourCheck`), Clover pay
+  (`CloverPayYourCheck`) and QRate card / Dejavoo (`DejavooPayYourCheck`, and the `/pay` page
+  `PayTicketPage`) — or the owner page hides the control, or labels it, for each method it does not reach. A
+  method that silently ignores the setting ⇒ **P1** (the owner is shown a choice guests on that method never
+  see). **Trigger**, in a patron diff: (1)
+  `git diff <base>..HEAD -- src ':!*.test.*' | grep -nE '^\+.*(tip_settings|[Tt]ipPresets|gratuity|surcharge|service_?charge|serviceCharge)'`
+  — any hit; take R = the reader of that setting the diff adds to a pay sheet (e.g. `useTipPresets`); (2)
+  `for f in $(git ls-files src | grep -E '/(PayYourCheck|CloverPayYourCheck|DejavooPayYourCheck|PayTicketPage)\.tsx$'); do git grep -qE "$R" HEAD -- "$f" || echo "$f"; done`
+  — each printed sheet is the finding, unless that sheet charges an amount core already computed with the
+  setting in it, or the owner page on qrate-owner-webapp `origin/main` hides or labels the control for that
+  method (both read by hand). A core or owner diff that adds such a setting names, in its message, the
+  patron sheets that will apply it and the owner-page label for the rest. *Why: the tipping presets
+  reached the Stripe and Clover pay sheets but not Dejavoo, which took the tip on iPOSpays' page with its own
+  amounts, while the owner page (TippingPresetsCard) offered the presets for every method. Dry-run in the
+  G16 commit message.*
 
 ### Release trains
 
