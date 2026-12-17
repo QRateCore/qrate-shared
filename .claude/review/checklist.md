@@ -330,6 +330,46 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   review. *Why: owner 617d3248 moved `packages/shared` 857e5c2 → qrate-shared 4cae62b and was sent to review
   before 4cae62b was pushed; rounds 1 and 2 blocked on it (dry-run 2026-12-13: the trigger prints
   `:160000 160000 857e5c25 4cae62b7 M packages/shared`).*
+- **A11 Every commit sha cited as evidence — in the brief, a commit message or a committed doc — is on GitHub**
+  (2026-12-17, Avi YES 2026-12-17; `stale-commit-message-after-rebase`, recurring, and
+  `ephemeral-evidence-pointer`; from canary 96f8172 and 47318e9). D20 covers a sibling sha that a commit message
+  names next to its repo name; this check covers every cited sha: the repo's own, one with no repo name, one in
+  `docs/` or `checklist.md` text, and one in the builder's brief ("tested at", "green on", "fixed in", "a local
+  build of", "mutation-red at"). Each must be reachable from a branch on its repo's origin, after a fetch:
+  `git cat-file -e` alone is not enough, since a local-only commit left by a rebase or an amend exists in the
+  checkout but not on GitHub, and nobody can check the claim later. A cited sha on no origin branch ⇒ **P2**
+  when a test, run, mutation or dry-run result is claimed at it (or it is D20's deploy-order dependency), else
+  **P3**; the builder cites the pushed sha that carries the same patch. Exempt: the commits being reviewed (the
+  `<base>..HEAD` range of each repo in the batch; D20 governs naming those), a pipeline execution id (D20's
+  status-word and execution-id rule), an ECS task id (32 hex), and a sha the same sentence says was never pushed
+  (a reviewer-blocked or discarded scratch commit) when the claim also names where the result can be checked.
+  "Not yet pushed" / "since rebased" is not exempt. **Trigger** (bash; W = the dir holding every QRate checkout,
+  each fetched first, e.g. `for r in "$W"/qrate-*; do git -C "$r" fetch -q origin; done`):
+  `{ git log --format=%B <base>..HEAD; git diff <base>..HEAD -- . ':!*lock*' ':!*.d.ts' ':!*.svg' | grep '^+'; } | tr '\n' ' ' | sed -E 's/[0-9a-f]{8} +(Succeeded|Failed|InProgress|Stopped|Stopping|Superseded|Cancelled)//g; s/(run|runs|E2E-Dev|pipeline|execution) +[0-9a-f]{8}//g; s/(pre|post)-([0-9a-f])/\1 \2/g' | tr -c '0-9A-Za-z_#-' '\n' | grep -xE '[0-9a-f]{7,40}' | grep '[a-f]' | awk 'length($0)!=32' | sort -u | while read -r s; do git rev-list <base>..HEAD | grep -q "^$s" && continue; f=; for r in "$W"/qrate-*; do git -C "$r" branch -r --contains "$s" 2>/dev/null | grep -q . && { f=1; break; }; done; [ -z "$f" ] && echo "$s"; done`
+  — each printed sha is read in context (exemptions above); one that is cited is the finding. Pipe the brief's
+  text through the same filter (from the first `tr` on). The `sed` drops pipeline execution ids written as
+  `<id> Succeeded` / `run <id>` and splits `pre-<sha>` / `post-<sha>`; the second `tr` keeps a sha that follows
+  `/` (`c21cf1d/8ba87e8` pairs), `(`, `@`, `..` or a backtick, and drops UUIDs, `#rrggbbaa` colours and
+  `nat-…` / `STR-…` ids, which carry `-` or `#`. *Why: canary
+  96f8172 recorded its filtered-flow proof as "a local build of patron f7a44ec0", and 47318e9 cited patron
+  5ca5710e and canary 6be836e / 6c9633f; none was ever on GitHub (rebased before push), and both docs still say
+  so on canary `origin/main` (`kar-no-allergen-data-hide.md:60`, `kar-allergen-two-phone.md:24`). The gate's own
+  2026-12-15.1 D25/D26 text cited the local patron af06a4e2 / 70519e6e (reviewer P3s 2026-12-16).*
+- **A12 A test-only dependency that drives randomized or property tests is pinned to one exact version**
+  (2026-12-17, Avi YES 2026-12-17; `unpinned-test-dependency-version-skew`; from core 96055a49, pinned in 5c30859b and
+  85339333). Hypothesis, schemathesis, Faker, fast-check, `@faker-js/faker` and similar choose their examples
+  from the library version as well as the seed, so a range (`>=`, `~=`, `^`, `~`, no version) lets CI install a
+  newer release than the builder ran, explore a different path and turn `main` red with no code change. Every
+  such dependency the diff adds or edits is pinned exactly: `==X.Y.Z` in `requirements*.txt` / `pyproject.toml`,
+  `"X.Y.Z"` (no `^` / `~`) in `package.json`. A range ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- '*requirements*.txt' '*pyproject.toml' '*setup.cfg' '*package.json' | grep -nE '^\+.*(hypothesis|schemathesis|[Ff]aker|fast-check|jsverify)' | grep -vE '(==[0-9][0-9.]*["'\'',]?[[:space:]]*(#.*)?$|"[[:space:]]*:[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+")'`
+  — any output is the finding; when the diff ADDS a test that imports one of them
+  (`git diff <base>..HEAD | grep -nE '^\+[[:space:]]*(from hypothesis|import hypothesis|from schemathesis|from faker|.*from .(fast-check|@faker-js/faker).)'`),
+  also read its spec on HEAD (`git grep -nE '(hypothesis|schemathesis|[Ff]aker|fast-check)' HEAD -- '*requirements*.txt' '*pyproject.toml' '*package.json'`).
+  *Why: 96055a49 added `hypothesis>=6.100`; core dev run e5ce87a4 (2026-12-15) installed 6.176.0 and failed
+  `tests/test_fuzz_d2_seeds.py::test_machine_smoke[pos]` (INV-POS-5) on a path the builders' local runs had not
+  explored; 5c30859b pinned `==6.176.0` "so the fuzz smoke is deterministic" and 85339333 moved it to CI's
+  `==6.176.1` (reviewer P2: CI 6.176.0 against 6.155.0 locally; the smoke was red only on CI's version).*
 ## B. qrate-core — backend / schema / infra
 
 - **B1 CORS 3-file trap.** New HTTP method or CORS change ⇒ `Access-Control-Allow-Methods` updated in
@@ -560,6 +600,43 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   canary guard is skipped when `subject` is None, with only route-level tests; nothing pinned that
   `handler.py` forwards the token subject (reviewer P2). d154cf96 as pushed adds the dispatch test in
   `tests/test_handler.py`.*
+- **B20 A query or function that a fuzz / chaos test hooks onto changes together with the hook** (2026-12-17,
+  Avi YES 2026-12-17; `fuzz-barrier-regex-misses-edited-sql`; from core 1fa0b597, fixed in aec5496e). The chaos-D2 models park
+  an actor by matching the SQL text it executes (`h.HOOKS.add('<actor>', <regex>, park)` in
+  `tests/fuzz_d2/models/*.py`), and other fuzz / chaos tests `monkeypatch` / `patch` route functions by name.
+  When a diff edits a query a hook regex matched, or renames, moves or re-signs a patched function, the hook moves
+  in the SAME diff, and the fuzz / chaos suites that use it are run at HEAD (A6db: a fresh Postgres) with the
+  summary line in the brief. A regex that stops matching only shows on a real database: the race model never
+  parks its actor, so the seeds red when the DB step runs and test nothing where it is skipped. Hook left behind
+  ⇒ **P1**. **Trigger** (from core's root; collects
+  every SQL-shaped regex passed to a call in a fuzz / chaos test file — a `HOOKS.add` pattern, a `Writer(...)`
+  read, a module constant such as `OWNER_READ` — and prints each one that matches a changed source file FEWER
+  times at HEAD than at base):
+  `python3 - <base> HEAD <<'EOF'`
+  `import ast,re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True).stdout`
+  `src=[x for x in g('diff','--name-only',f'{b}..{h}','--','backend','layers').split() if x.endswith('.py') and '/tests/' not in x]`
+  `P={}`
+  `for f in [f for f in g('ls-tree','-r','--name-only',h).split() if f.endswith('.py') and re.search(r'tests/(fuzz_|test_fuzz_|[^/]*chaos)',f)]:`
+  `  t=ast.parse(g('show',f'{h}:{f}')); c={x.id:n.value.value for n in t.body if isinstance(n,ast.Assign) and isinstance(n.value,ast.Constant) for x in n.targets if isinstance(x,ast.Name)}`
+  `  for n in ast.walk(t):`
+  `    for a in (n.args if isinstance(n,ast.Call) else []):`
+  `      p=a.value if isinstance(a,ast.Constant) else c.get(getattr(a,'id',''))`
+  `      if isinstance(p,str) and re.search(r'SELECT|FROM|WHERE|JOIN|UPDATE|INSERT|pg_advisory',p): P.setdefault(p,f'{f}:{n.lineno}')`
+  `for p,loc in P.items():`
+  `  for x in src:`
+  `    try: m=[len(re.findall(p,g('show',f'{r}:{x}'))) for r in (b,h)]`
+  `    except re.error: break`
+  `    if m[1]<m[0]: print('HOOK',loc,x,m)`
+  `EOF`
+  — each `HOOK` line is the finding unless the same diff edits that pattern, or the drop is intended and the
+  seeds' fresh-Postgres run is cited. For `monkeypatch` / `patch` targets, `git diff <base>..HEAD -- backend layers ':!*/tests/*' | grep -oE '^-[[:space:]]*def [A-Za-z0-9_]+'`
+  and `git grep -n '<name>' HEAD -- ':(glob)backend/**/tests/**/*fuzz*' ':(glob)backend/**/tests/*chaos*'` for
+  each removed name (a patch of a missing name raises, so running the suites is the proof). *Why: 1fa0b597 (pay
+  at the front desk) added a plain `payment_requested_at` column to the owner status lock in
+  `routes/owner_orders.py`; `OWNER_READ` in `tests/fuzz_d2/models/race.py` allows only `to_jsonb(orders) ->> '…'`
+  columns after `upi_paid_at`, so the barrier never fired (reviewer P1: chaos-D2 DB step 5 failed / 50 passed at HEAD). aec5496e read the
+  column through `to_jsonb` to match. Dry-run in the G16 commit message.*
 ## C. Webapps (owner / admin / patron / waiter / wine / landing)
 
 - **C1 Shared types from `@qrate/shared`**, never local `@/types` for shared models (owner).
@@ -1403,8 +1480,8 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   patron `origin/main` the finding form matches 1, `lib/preferences/memberDietaryFilter.ts:65` (`memberAllowed`,
   the legacy CompositionPage's ADD-ON filter: plain rules are the dish sheet's rules for add-ons, so not a
   finding); waiter, owner, online and core have no `memberPassesFilters`.*
-- **D27 Every patron / admin push re-checks its generated core types against core `origin/main`, even when the
-  diff does not touch them** (2026-12-16, Avi YES 2026-12-16; `generated-types-stale-after-spec-change`,
+- **D27 Every patron / admin / owner push re-checks its generated core types against core `origin/main`, even
+  when the diff does not touch them** (2026-12-16, Avi YES 2026-12-16; `generated-types-stale-after-spec-change`,
   recurring; from patron e596e7c2, the tip-presets commit the reviewer blocked, pushed as 533280c0). The dev
   deploy of qrate-patron-webapp and qrate-admin-webapp runs the OpenAPI stale-types gate (qrate-core
   `infrastructure-cdk-cicd/lib/cicd-openapi-types-gate.ts`): it regenerates the types from core `main`'s
@@ -1417,7 +1494,15 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   (`F=apps/admin/src/lib/api/generated/admin-api.d.ts Y=admin-api.yaml`); then, with the
   `openapi-typescript` version pinned in the repo's `package-lock.json` (7.13.0 in both today):
   `git -C <core> fetch -q origin main && T=$(mktemp -d) && git -C <core> archive origin/main docs/openapi | tar -x -C "$T" && npx -y openapi-typescript@7.13.0 "$T/docs/openapi/$Y" -o "$T/gen.d.ts" >/dev/null && diff <(git show HEAD:"$F") "$T/gen.d.ts" | grep -c '^[<>]'`
-  — non-zero is the finding. *Why: patron e596e7c2 (tip presets) touched no generated file, but its
+  — non-zero is the finding. **Owner too** (2026-12-17, Avi YES 2026-12-17): qrate-owner-webapp has no
+  Deploy-Dev types gate, but every owner service call is typed from `packages/owner-api`, so a stale file hides a
+  changed core field until the next regen. Run the same trigger with
+  `F=packages/owner-api/src/generated/owner-api.d.ts Y=owner-api.yaml` (openapi-typescript 7.13.0 in owner's lockfile
+  too); non-zero ⇒ **P2**: the builder runs `npm run generate:types` in `apps/owner` against freshly fetched core
+  main and commits the result. (`apps/owner/src/lib/api/generated/owner-api.d.ts` is an older copy that
+  generate:types does not write; read it by hand only if the diff edits it.) Owner dry-run: owner 5d3a2d5e (the
+  parent of e0083264, the "regenerate types for Server + Host fields" fix) against core f7dc412d → 79 (hit);
+  e0083264 → 0 and owner `origin/main` 970be68f → 0. *Why: patron e596e7c2 (tip presets) touched no generated file, but its
   `diner-api.d.ts` was generated from core 2e874054 while core `origin/main` was 233a4a75 (3513b26d and
   233a4a75 had changed `diner-api.yaml`): 353 differing lines, reviewer P1 on 2026-12-16; the builder rebased
   onto patron 0286bf3f ("types from core main") and pushed 533280c0. Dry-run in the G16 commit message.*
