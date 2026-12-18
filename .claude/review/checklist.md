@@ -344,8 +344,9 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   status-word and execution-id rule), an ECS task id (32 hex), and a sha the same sentence says was never pushed
   (a reviewer-blocked or discarded scratch commit) when the claim also names where the result can be checked.
   "Not yet pushed" / "since rebased" is not exempt. **Trigger** (bash; W = the dir holding every QRate checkout,
-  each fetched first, e.g. `for r in "$W"/qrate-*; do git -C "$r" fetch -q origin; done`):
-  `{ git log --format=%B <base>..HEAD; git diff <base>..HEAD -- . ':!*lock*' ':!*.d.ts' ':!*.svg' | grep '^+'; } | tr '\n' ' ' | sed -E 's/[0-9a-f]{8} +(Succeeded|Failed|InProgress|Stopped|Stopping|Superseded|Cancelled)//g; s/(run|runs|E2E-Dev|pipeline|execution) +[0-9a-f]{8}//g; s/(pre|post)-([0-9a-f])/\1 \2/g' | tr -c '0-9A-Za-z_#-' '\n' | grep -xE '[0-9a-f]{7,40}' | grep '[a-f]' | awk 'length($0)!=32' | sort -u | while read -r s; do git rev-list <base>..HEAD | grep -q "^$s" && continue; f=; for r in "$W"/qrate-*; do git -C "$r" branch -r --contains "$s" 2>/dev/null | grep -q . && { f=1; break; }; done; [ -z "$f" ] && echo "$s"; done`
+  each fetched first, e.g. `for r in "$W"/qrate-* "$W"/shared-design; do git -C "$r" fetch -q origin; done`; the
+  workspace keeps qrate-shared-design as `shared-design/`, so a loop over `qrate-*` alone never sees its shas):
+  `{ git log --format=%B <base>..HEAD; git diff <base>..HEAD -- . ':!*lock*' ':!*.d.ts' ':!*.svg' | grep '^+'; } | tr '\n' ' ' | sed -E 's/[0-9a-f]{8} +(Succeeded|Failed|InProgress|Stopped|Stopping|Superseded|Cancelled)//g; s/(run|runs|E2E-Dev|pipeline|execution) +[0-9a-f]{8}//g; s/(pre|post)-([0-9a-f])/\1 \2/g' | tr -c '0-9A-Za-z_#-' '\n' | grep -xE '[0-9a-f]{7,40}' | grep '[a-f]' | awk 'length($0)!=32' | sort -u | while read -r s; do git rev-list <base>..HEAD | grep -q "^$s" && continue; f=; for r in "$W"/qrate-* "$W"/shared-design; do git -C "$r" branch -r --contains "$s" 2>/dev/null | grep -q . && { f=1; break; }; done; [ -z "$f" ] && echo "$s"; done`
   — each printed sha is read in context (exemptions above); one that is cited is the finding. Pipe the brief's
   text through the same filter (from the first `tr` on). The `sed` drops pipeline execution ids written as
   `<id> Succeeded` / `run <id>` and splits `pre-<sha>` / `post-<sha>`; the second `tr` keeps a sha that follows
@@ -362,14 +363,71 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   newer release than the builder ran, explore a different path and turn `main` red with no code change. Every
   such dependency the diff adds or edits is pinned exactly: `==X.Y.Z` in `requirements*.txt` / `pyproject.toml`,
   `"X.Y.Z"` (no `^` / `~`) in `package.json`. A range ⇒ **P2**. **Trigger:**
-  `git diff <base>..HEAD -- '*requirements*.txt' '*pyproject.toml' '*setup.cfg' '*package.json' | grep -nE '^\+.*(hypothesis|schemathesis|[Ff]aker|fast-check|jsverify)' | grep -vE '(==[0-9][0-9.]*["'\'',]?[[:space:]]*(#.*)?$|"[[:space:]]*:[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+")'`
-  — any output is the finding; when the diff ADDS a test that imports one of them
+  `git diff <base>..HEAD -- '*requirements*.txt' '*pyproject.toml' '*setup.cfg' '*package.json' | grep -nE '^\+.*(hypothesis|schemathesis|[Ff]aker|fast-check|jsverify)' | grep -vE '(==[0-9][0-9.]*["'\'',]*[[:space:]]*(#.*)?$|"[[:space:]]*:[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"|=[[:space:]]*(\{[[:space:]]*version[[:space:]]*=[[:space:]]*)?"[0-9]+\.[0-9]+\.[0-9]+")'`
+  — any output is the finding. The filter drops every exact form: `==X.Y.Z` in `requirements*.txt`, `setup.cfg` and
+  a PEP 621 `pyproject.toml` list (`"hypothesis==6.176.1",`), Poetry's `hypothesis = "6.176.1"` and
+  `hypothesis = {version = "6.176.1"}`, and package.json's `"fast-check": "4.11.0"`; `>=`, `~=`, `^`, `~` and a bare
+  name still print (2026-12-17.4; the first filter printed the PEP 621 and Poetry pins). When the diff ADDS a test that imports one of them
   (`git diff <base>..HEAD | grep -nE '^\+[[:space:]]*(from hypothesis|import hypothesis|from schemathesis|from faker|.*from .(fast-check|@faker-js/faker).)'`),
   also read its spec on HEAD (`git grep -nE '(hypothesis|schemathesis|[Ff]aker|fast-check)' HEAD -- '*requirements*.txt' '*pyproject.toml' '*package.json'`).
   *Why: 96055a49 added `hypothesis>=6.100`; core dev run e5ce87a4 (2026-12-15) installed 6.176.0 and failed
   `tests/test_fuzz_d2_seeds.py::test_machine_smoke[pos]` (INV-POS-5) on a path the builders' local runs had not
   explored; 5c30859b pinned `==6.176.0` "so the fuzz smoke is deterministic" and 85339333 moved it to CI's
   `==6.176.1` (reviewer P2: CI 6.176.0 against 6.155.0 locally; the smoke was red only on CI's version).*
+- **A13 A change to a rule or behaviour rewrites every comment, docstring, spec header and doc that describes the
+  old one, in the same change** (2026-12-17, Avi YES 2026-12-17; `stale-comment-after-contract-change` /
+  `comment-contradicts-code`, recurring; from core 3513b26d, fixed in d7fdf48c, and canary cfd4864). A7 reads only
+  the comments a diff adds or edits, D7 / D9 cover API contracts and cross-component outcomes, and E7 a canary's
+  schedule status; A13 is the general case. When a diff changes what a rule allows, refuses, shows, sends, bills or
+  runs, every description of the OLD rule that the diff leaves alone is rewritten in the same change (or the same
+  review batch, for another repo): code comments, docstrings, test titles and docstrings, spec and canary headers,
+  `docs/`, OpenAPI descriptions, README / CLAUDE.md / `.claude/rules/`. A leftover ⇒ **P3**; **P2** when it is in a
+  doc that agents or client repos build from (OpenAPI, README, CLAUDE.md, `.claude/rules/`, App-Doc), as in D7.
+  **Trigger** (python, from the repo root; `<W>` = one or more words naming the rule that changed, taken from the
+  subject, e.g. `claim`, `schedule`, `tip`; prints `F1` = a place that still carries five consecutive words, with a
+  never / no / not / only / always / cannot / nobody / until / unless / none / every among them, of comment or doc
+  prose the diff removed and did not re-add, read across line breaks; and `F2` = an untouched line, in a file the diff
+  touches, that states an absolute about `<W>`):
+  `python3 - <base> HEAD <W> <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h,*K=sys.argv[1:]; g=lambda *a: s.run(['git',*a],capture_output=True).stdout.decode('utf-8','replace')`
+  `A={'never','no','not','only','always','cannot','nobody','unless','until','none','every'}`
+  `W=lambda t: re.findall(r"[a-z][a-z']*|[.;](?=\s|$)",t.lower())`
+  `G=lambda w: {' '.join(w[i:i+5]) for i in range(len(w)-4) if A & set(w[i:i+5])}`
+  `old,new,add,f=set(),set(),set(),''`
+  `for l in g('diff','-U0',f'{b}..{h}').split('\n'):`
+  `  if l.startswith('+++ '): f=l[6:]; continue`
+  `  m=re.match(r'@@ -\S+ \+(\d+)(?:,(\d+))?',l)`
+  `  if m: add|={(f,n) for n in range(int(m[1]),int(m[1])+int(m[2] or 1))}; continue`
+  `  if l[:1] in ('+','-') and not l.startswith('---') and (re.search(r'\.(md|txt|ya?ml|rst)$',f) or re.match(r'\s*(#|//|/?\*|"""|-|>)',l[1:])):`
+  `    (old if l[0]=='-' else new).update(G(W(l[1:])))`
+  `gone,touched,seen=old-new,{x for x,_ in add},set()`
+  `X=re.compile(r"(^|[^a-z])((never|always|only|cannot|can't|no longer|nobody)[^a-z][^.;]{0,50}|(not|no) (be )?)(%s)|(%s)[a-z]*[^.;]{0,30}(^|[^a-z])(never|always|only|no longer)([^a-z]|$)"%(('|'.join(K),)*2),re.I) if K else None`
+  `prev,ws=None,[]`
+  `def scan():`
+  `  for i in range(len(ws)-4):`
+  `    k,n=' '.join(w for w,_ in ws[i:i+5]),ws[i][1]`
+  `    if k in gone and (prev,n) not in add and (prev,n) not in seen: seen.add((prev,n)); print(f'F1 {prev}:{n}: {k}')`
+  `for l in g('grep','-I','-n','-e','',h,'--','.',':!*lock*',':!*/generated/*',':!*.svg').split('\n'):`
+  `  m=re.match(r'[^:]+:(.+?):(\d+):(.*)',l)`
+  `  if not m: continue`
+  `  if m[1]!=prev: scan(); prev,ws=m[1],[]`
+  `  ws+=[(w,int(m[2])) for w in W(m[3])]`
+  `  if X and m[1] in touched and (m[1],int(m[2])) not in add and X.search(m[3]): print(f'F2 {m[1]}:{m[2]}: {m[3].strip()[:120]}')`
+  `scan()`
+  `EOF`
+  — every printed line is read against the rule at HEAD; one that still states the OLD rule is the finding. F1 is
+  the "rewritten here, left there" case (the diff rewrote the old wording in some places, often across a line wrap
+  that a one-line grep misses); F2 is the "never touched" case (the diff changed the code and no comment). Pass
+  every word the rule goes by (`claim claimable Mine`); a word that also names unrelated things (`order`) floods F2,
+  so pick the narrowest. *Why: 3513b26d let the phone holding a seat Mine / un-Mine a Whole Table dish but left
+  "never claimable" in `diner_orders.py:547,5721,5752`, `table_claims.py:19,254` and `test_table_claims.py:120`
+  (reviewer P3s 2026-12-15/16); d7fdf48c rewrote the diner_orders ones, and `table_claims.py:19,271` and
+  `test_diner_orders.py:2912,2977` still say it on core `origin/main`. Canary d2144bd gave six on-demand canaries a
+  DISABLED schedule row; cfd4864 rewrote five spec headers' "on demand only (no schedule row)" and missed
+  `kar-alcohol-diet-exempt-pipeline.spec.ts:38`, where the phrase wraps onto line 39. Dry-run in the 2026-12-17.4
+  gate commit message.*
+
 ## B. qrate-core — backend / schema / infra
 
 - **B1 CORS 3-file trap.** New HTTP method or CORS change ⇒ `Access-Control-Allow-Methods` updated in
@@ -620,7 +678,7 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `for f in [f for f in g('ls-tree','-r','--name-only',h).split() if f.endswith('.py') and re.search(r'tests/(fuzz_|test_fuzz_|[^/]*chaos)',f)]:`
   `  t=ast.parse(g('show',f'{h}:{f}')); c={x.id:n.value.value for n in t.body if isinstance(n,ast.Assign) and isinstance(n.value,ast.Constant) for x in n.targets if isinstance(x,ast.Name)}`
   `  for n in ast.walk(t):`
-  `    for a in (n.args if isinstance(n,ast.Call) else []):`
+  `    for a in (n.args if isinstance(n,ast.Call) and getattr(n.func,'attr',getattr(n.func,'id','')) in ('add','arm','Writer') else []):`
   `      p=a.value if isinstance(a,ast.Constant) else c.get(getattr(a,'id',''))`
   `      if isinstance(p,str) and re.search(r'SELECT|FROM|WHERE|JOIN|UPDATE|INSERT|pg_advisory',p): P.setdefault(p,f'{f}:{n.lineno}')`
   `for p,loc in P.items():`
@@ -629,7 +687,10 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `    except re.error: break`
   `    if m[1]<m[0]: print('HOOK',loc,x,m)`
   `EOF`
-  — each `HOOK` line is the finding unless the same diff edits that pattern, or the drop is intended and the
+  — each `HOOK` line is the finding unless the same diff edits that pattern. Only the hook registrations are read:
+  `HOOKS.add`, `FAULTS.arm` and `Writer(...)` (2026-12-17.4; reading every call's SQL-shaped argument made
+  `sql.replace('FROM orders WHERE', …)` in `fuzz_d2/models/mk_upi.py:140` a pattern and printed a false HOOK on core
+  1e221f30). A new registration helper is added to that tuple in the same diff, or the drop is intended and the
   seeds' fresh-Postgres run is cited. For `monkeypatch` / `patch` targets, `git diff <base>..HEAD -- backend layers ':!*/tests/*' | grep -oE '^-[[:space:]]*def [A-Za-z0-9_]+'`
   and `git grep -n '<name>' HEAD -- ':(glob)backend/**/tests/**/*fuzz*' ':(glob)backend/**/tests/*chaos*'` for
   each removed name (a patch of a missing name raises, so running the suites is the proof). *Why: 1fa0b597 (pay
@@ -1552,8 +1613,8 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   changed core field until the next regen. Run the same trigger with
   `F=packages/owner-api/src/generated/owner-api.d.ts Y=owner-api.yaml` (openapi-typescript 7.13.0 in owner's lockfile
   too); non-zero ⇒ **P2**: the builder runs `npm run generate:types` in `apps/owner` against freshly fetched core
-  main and commits the result. (`apps/owner/src/lib/api/generated/owner-api.d.ts` is an older copy that
-  generate:types does not write; read it by hand only if the diff edits it.) Owner dry-run: owner 5d3a2d5e (the
+  main and commits the result. (`apps/owner/src/lib/api/generated/owner-api.d.ts` is a re-export shim,
+  `export * from '@qrate/owner-api/generated/owner-api'`: never regenerate it or diff it against core.) Owner dry-run: owner 5d3a2d5e (the
   parent of e0083264, the "regenerate types for Server + Host fields" fix) against core f7dc412d → 79 (hit);
   e0083264 → 0 and owner `origin/main` 970be68f → 0. *Why: patron e596e7c2 (tip presets) touched no generated file, but its
   `diner-api.d.ts` was generated from core 2e874054 while core `origin/main` was 233a4a75 (3513b26d and
@@ -1578,6 +1639,33 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   reached the Stripe and Clover pay sheets but not Dejavoo, which took the tip on iPOSpays' page with its own
   amounts, while the owner page (TippingPresetsCard) offered the presets for every method. Dry-run in the
   G16 commit message.*
+- **D29 A client never sends an empty filter set until the inputs that decide it have loaded** (2026-12-17, Avi YES
+  2026-12-17; `fail-open-default-on-read-error`, recurring; from patron 9dd5da65, fixed in fca4da09). D25's
+  request-side twin. A server route can read a MISSING filter param as "use this guest's own saved filters" and an
+  EMPTY one as "this guest has no filters" (core's Sage routes `GET /diner/rec/{token}`, `GET /diner/sage-orders` and
+  `POST /diner/sage-order/{token}/claim` fall back to the signed-in profile only when `dietary` / `allergens` are
+  absent). A client that sends `""` or `[]` before it knows the real set switches that protection off. So every
+  client request that carries a diet, allergen or other safety filter set (`dietary`, `allergens`, `diet`, `filters`,
+  `excludes`) goes out only once EVERY input that decides the set has loaded: the signed-in profile (a profile read
+  that failed, or came back token-only without the diet fields, is NOT loaded), the owner's diet vocabulary, saved
+  prefs and this visit's opt-outs. Until then the client sends no filter param at all, so the server's own fallback
+  stands. The diff carries a unit test for the loading state and for a failed profile read, each asserting that no
+  filter param is sent. A request that can go out with an empty set while an input is loading or failed ⇒ **P1**
+  when the set guards allergens or a diet (a dish the guest's saved filters hide can be offered or added), else
+  **P2**; no loading-state test ⇒ **P2**. A server route whose missing and empty params mean different things says
+  so in its OpenAPI description (D7 covers that doc). **Trigger** (`<code>` = `-- . ':!*.test.*' ':!*__tests__*'
+  ':!*.spec.*' ':!e2e/*' ':!*.d.ts'`): scope, every hit read:
+  `git diff <base>..HEAD <code> | grep -E '^\+[^+]' | grep -niE "(dietary|allergens?|diet|filters?|excludes?|exclusions?)['\"]?[[:space:]]*:[^,;]*(\.join\(|\?\?|\|\||\? *\{|diet\.|filters?\.)|(searchParams|params|query|qs)\.(set|append)\(['\"](dietary|allergens?|diet|filters?)|[?&](dietary|allergens?|diet|filters?)=|URLQueryItem\(name: *\"(dietary|allergens?|diet|filters?)"`
+  — for each hit that reaches a server request, name every input that decides the set and the condition the send
+  waits on; mechanical finding form: the scope prints at least one line and
+  `git diff <base>..HEAD -- '*.test.*' '*__tests__*' | grep -E '^\+[^+]' | grep -ciE "loading|not (yet )?loaded|before[^.]{0,30}load|token-only|isLoading|hydrat|profile (is )?(still )?(pending|unknown)"`
+  is 0. *Why: 9dd5da65 sent the guest's active Kar diet to the Sage routes as comma lists, always, "empty = no
+  filters" (`karDietClash.tsx` `karSageDietQuery`, `lib/sage/dietQuery.ts:22`), so while a signed-in diner's profile
+  was still loading, or after `/diner/profile` failed, the phone sent empty lists, core skipped its profile fallback
+  and a peanut dish could be claimed into the cart (reviewer P1, 2026-12-17). fca4da09 sends the diet only when it is
+  the whole diet (`sageDietKnown`: a guest, or a signed-in diner whose profile prefs are loaded;
+  `KarDietFilterProvider sendToServer`) and tests the loading, token-only and loaded profiles. Dry-run in the
+  2026-12-17.4 gate commit message.*
 
 ### Release trains
 
@@ -2167,3 +2255,39 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   — no output is the finding. *Why: owner f376199d added the Import window's Delete (four new
   `bk-import-row-delete*` selectors, a new step, intents and gating) in `execution.ts` + `manifest.ts` with no
   `DOC_VERSION` bump or CHANGELOG line, so the manual's stamp no longer said what it described.*
+- **G20 A rule's "stays quiet" controls cover every input format the rule names** (2026-12-17, Avi YES 2026-12-17;
+  `checklist-trigger-wider-than-rule`, recurring; from the 2026-12-17.1 gate commit, core bb418345, fixed in
+  2026-12-17.4). G16 asks for a known-good control per trigger; G20 asks that the controls, together, exercise EVERY
+  input format the rule names: each file type in its pathspecs (A12: `requirements*.txt` AND `pyproject.toml` AND
+  `setup.cfg` AND `package.json`), each syntax it lists in prose (SQL and ORM, `test(` and `it(`, single and double
+  quotes, PEP 621 and Poetry), each language or surface it names. Every format gets at least one known-good line in
+  the rule's paragraph of the commit message that names it (`known-good: <trigger> on <input in that format> -> …
+  (no hit)`); a scratch input is fine where no real commit has the form. A named format with no known-good naming it
+  ⇒ **P3** (the trigger can print on correct code in that format). **Trigger** (python; prints each new or changed
+  rule whose pathspecs name two or more file formats and whose message paragraph, from the line of its first control
+  marker on, does not name each; formats listed only in prose are read by hand):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True).stdout`
+  `R,cur={},None`
+  `for l in g('diff','-U200',f'{b}..{h}','--','.claude/review/checklist.md').split('\n'):`
+  `  m=re.match(r'^[ +-]- \*\*([A-G][0-9]+[a-z]?) ',l)`
+  `  if m: cur=m[1]`
+  `  elif re.match(r'^[ +-]#',l): cur=None`
+  `  if cur and l.startswith('+'): R[cur]=R.get(cur,'')+l[1:]+'\n'`
+  `P={}`
+  `for p in re.split(r'\n(?=- [A-G][0-9]+)',g('log','--format=%B',f'{b}..{h}')):`
+  `  m=re.match(r'- ([A-G][0-9]+[a-z]?)',p)`
+  `  if m: P[m[1]]=P.get(m[1],'')+p`
+  `for r,t in sorted(R.items()):`
+  `  F=sorted({x.strip('*').lower() for x in re.findall(r"'(?!:)(?:[^' ]*/)?\*?([A-Za-z0-9_.-]*\*?[A-Za-z0-9_-]*\.[a-z]{2,5})'",t)})`
+  `  p=P.get(r,''); m=re.search(r'known.good|negative control|must not fire|stays? quiet|-> no output|\(no hit\)',p,re.I)`
+  `  kg=p[p.rfind('\n',0,m.start())+1:].lower() if m else ''`
+  `  miss=[f for f in F if (f.split('*')[0] or f.split('*')[-1]) not in kg]`
+  `  if len(F)>=2 and miss: print(r,'formats',F,'missing from the known-good:',miss)`
+  `EOF`
+  — each printed rule is the finding; a format is "named" by its full file name (`pyproject.toml`, `setup.cfg`), the
+  part before a `*` (`requirements` for `requirements*.txt`) or, for `*.ext`, its extension (`.tsx`). *Why: 2026-12-17.1 added A12 with a trigger over `requirements*.txt`, `pyproject.toml`, `setup.cfg` and
+  `package.json`, but its known-good controls were a requirements file and package.json only; its filter printed the
+  exact PEP 621 (`"hypothesis==6.176.0",`) and Poetry (`hypothesis = "6.176.0"`) pins it should drop (reviewer P3
+  2026-12-17). Dry-run in the 2026-12-17.4 gate commit message.*
