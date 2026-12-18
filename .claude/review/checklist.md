@@ -637,6 +637,59 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `routes/owner_orders.py`; `OWNER_READ` in `tests/fuzz_d2/models/race.py` allows only `to_jsonb(orders) ->> '…'`
   columns after `upi_paid_at`, so the barrier never fired (reviewer P1: chaos-D2 DB step 5 failed / 50 passed at HEAD). aec5496e read the
   column through `to_jsonb` to match. Dry-run in the G16 commit message.*
+- **B21 A CI/CD stack change names who deploys it and, once deployed, that deploy's id** (2026-12-17, Avi;
+  `ci-step-not-live-until-cicd-deploy`; from core 3c8ca723). A change to `infrastructure-cdk-cicd/lib/` or to a
+  buildspec it deploys — a new real-database CI step first of all, but any CI step, env var or project setting —
+  does nothing until the cicd stack itself is deployed: a push only queues a `qrate-cicd-infra` run that waits at
+  `Approve-Infra`, or someone runs `cdk deploy` of the stack by hand. Until then the step is NOT live, and CI
+  results that "include" it are not evidence. The commit message therefore (a) names ONE deployer — a person or a
+  session ("Avi deploys QRateCicdCorePipeline after this push"), never "whoever next deploys", "the next manual cdk
+  deploy" or nobody — and (b) either gives the deploy's id when it has already run (the CloudFormation stack ARN
+  `arn:aws:cloudformation:us-east-1:<acct>:stack/QRateCicd…/<uuid>` with its `UPDATE_COMPLETE` time, or the
+  `qrate-cicd-infra execution <id>`) or says in plain words that the step is NOT live until that deploy. The
+  builder's final report gives the id once the deploy has run. No named deployer, no not-live statement without an
+  id, or a "CI runs it" / "now live" claim without an id ⇒ **P2**. Extends B11's "names the cicd deploy" paragraph
+  (which accepts a mention of a deploy) to every repo and every CI/CD stack change. **Trigger** (bash, from core's
+  root; `M` is the message with line breaks turned into spaces, `n` counts added code lines):
+  `n=$(git diff <base>..HEAD -- infrastructure-cdk-cicd/lib '*buildspec*.yml' | grep -E '^\+[^+]' | grep -cvE '^\+[[:space:]]*(//|/?\*|#|$)')`;
+  `M=$(git log --format=%B <base>..HEAD | tr '\n' ' ')`;
+  id `=$(printf '%s' "$M" | grep -oiE 'arn:aws:cloudformation:[a-z0-9-]+:[0-9]{12}:stack/QRateCicd[A-Za-z]*/[0-9a-f-]{36}|qrate-cicd-infra( pipeline)? execution:? *[0-9a-f]{8}' | wc -l)`;
+  unnamed `=$(printf '%s' "$M" | grep -oiE '(whoever|whichever [a-z]+|someone|anyone|the next [a-z]+)[^.]{0,40}deploy|deploy[^.]{0,40}(whoever|someone|anyone|tbd)' | wc -l)`;
+  named `=$(printf '%s' "$M" | grep -oE '\b[A-Z][a-z]+ (will )?(re)?deploys?\b|[Dd]eploy(ed|s)? by [A-Z][a-z]+|this session (will )?(re)?deploys?' | wc -l)`;
+  notlive `=$(printf '%s' "$M" | grep -oiE 'not (yet )?(live|in the deployed)|not (yet )?(run|running) in CI|NOT (yet )?(deployed|done)|takes effect (only )?(on|after|when|once)|live once' | wc -l)`;
+  claim `=$(printf '%s' "$M" | grep -oiE '(CI|pipeline)( stage)? runs|CI runs it|(is|now) live' | wc -l)`
+  — the finding is `n ≥ 1` AND `id = 0` AND (`unnamed ≥ 1` OR `named = 0` OR `notlive = 0` OR `claim ≥ 1`); the
+  reviewer then reads that the named deployer is a real person or session. With `id ≥ 1` the reviewer checks the id
+  is real (`aws cloudformation describe-stacks --stack-name <name> --profile qrate` shows that stack id and an
+  `UPDATE_COMPLETE` no older than the change, or `aws codepipeline get-pipeline-execution --pipeline-name
+  qrate-cicd-infra --pipeline-execution-id <id>` is `Succeeded`). *Why: 3c8ca723 wired
+  `test_payout_profiles_db.py` into the core CI step and said "owner: Avi / whoever next deploys the cicd app";
+  its `qrate-cicd-infra` run 40304e45 queued behind an unapproved 12-13 run at `Approve-Infra`, so the step was not
+  live until a manual `cdk deploy` of QRateCicdCorePipeline on 2026-12-17 (stack
+  `…:stack/QRateCicdCorePipeline/7a17df70-7a60-11f1-9ca1-0affc0ecee47`, `UPDATE_COMPLETE` 02:18:45Z). Dry-run in
+  the 2026-12-17.3 gate commit message.*
+- **B22 One logical change written to a secret store AND the database cannot leave the secret newer than the row**
+  (2026-12-17, Avi; `secret-store-db-write-skew`; from core 3c8ca723). When code writes AWS Secrets Manager (or
+  any secret store) and a database row for the same logical change — payout bank details, POS / Plaid / Clover
+  tokens, API keys — a failed or rolled-back database commit must not leave the secret holding details the row
+  does not describe (a bank account the masks, the audit trail and the admin review never saw). Order or version
+  the writes: write the new secret VERSION first and point the row at it only in the committing transaction (pin
+  `VersionId` in the row and read with it, or stage it under a label such as `AWSPENDING` and move `AWSCURRENT`
+  only after the commit). A compensating "put the previous secret back" after a DB error does not count: it does
+  not run when the COMMIT itself fails (it runs as the `with` block exits, after the restore's `try`), it can fail, and
+  it races a concurrent writer. A secret write that is not versioned or staged, with the database write after it
+  ⇒ **P1** (data integrity on a money or credential path). **Trigger:**
+  `git diff <base>..HEAD -- . ':!*/tests/*' ':!*test_*' ':!*.test.*' ':!*.spec.*' | grep -nE '^\+.*(\.(put_secret_value|create_secret|update_secret)\(|(PutSecretValue|CreateSecret|UpdateSecret)Command)'`
+  — any hit, and the same diff also writes the database
+  (`… | grep -cE '^\+.*(INSERT INTO|UPDATE [a-z_]+ SET|\.commit\(\)|ON CONFLICT)'` ≥ 1), then
+  `… | grep -cE '^\+.*(VersionId|version_id|VersionStages|AWSPENDING|AWSCURRENT|ClientRequestToken)'` — 0 is the
+  finding; a non-zero count is read: the row must take the version id inside the transaction that commits, and
+  every reader must ask for that version (or for `AWSCURRENT` set only after the commit). *Why: 3c8ca723's
+  `routes/_payout_custody.py:83,92` (`create_secret` / `put_secret_value`, no version) is called by
+  `payout_profiles.py` `_write_secret` before `store.update` inside `get_db_cursor()`; on a DB error it writes the
+  previous secret back (`_restore_secret`), but a failed COMMIT at the end of the `with` skips that, so the secret
+  can hold a new bank account while the row, masks and audit say the old one. Dry-run in the 2026-12-17.3 gate
+  commit message.*
 ## C. Webapps (owner / admin / patron / waiter / wine / landing)
 
 - **C1 Shared types from `@qrate/shared`**, never local `@/types` for shared models (owner).
