@@ -2044,6 +2044,30 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   misses the other spellings: no `origin/main` evidence ⇒ **P2**. *Why: the first 2026-12-13.6 C19 counted
   only a literal `'*'` and so hit the waiter's fixed code, which uses `ALL_TOPICS`; the first C20 missed all
   three table-default forms on owner, patron and waiter `origin/main` (reviewer P2 ×2).*
+  **A trigger that asks whether an object exists is dry-run in a FRESH clone of origin** (2026-12-17, Avi;
+  `g16-dry-run-workspace-only-objects`; from the 2026-12-13.3 round 2). When a new or changed trigger relies on
+  `git cat-file`, `merge-base`, `--is-ancestor`, `--contains`, `rev-parse --verify` or on whether a sha exists,
+  its G16 dry-run (hit AND control) runs in a fresh clone made FROM THE GITHUB REMOTE into the scratchpad
+  (`git clone --filter=blob:none git@github.com:QRateCore/<repo>.git <scratch>/<repo>`, or `--no-local` /
+  `--bare` from that URL), not only in the workspace checkout or a worktree of it, and not in a `--shared` /
+  `--local` clone of one. Workspace checkouts hold local-only shas left by rebases, amends and other sessions'
+  worktrees, so `cat-file -e` succeeds and the check passes there when it would fail for a reviewer on a fresh
+  clone (or the reverse: an exemption that fires only on a fresh clone goes unseen). The commit message
+  records the clone command (with the github.com URL) and each result there; where the workspace answer
+  differs, it records both. Missing ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- .claude/review/checklist.md | grep -cE '^\+.*(cat-file|merge-base|is-ancestor|--contains|rev-parse --verify)'`
+  — non-zero, then
+  `git log --format=%B <base>..HEAD | tr '\n' ' ' | grep -oiE 'git( -C [^ ]+)? clone( +-[^ ]+)* +(git@github\.com:|(https://)?github\.com/)(QRateCore|qrate-builder)/' | wc -l`
+  — 0 is the finding. Prose such as "fresh clone" or "fresh blob:none SSH clones" without the command does not
+  count: it says what a fresh clone would do, not that the dry-run ran in one. *Why: the 2026-12-13.3 round-1
+  diff gave D2 D20's `cat-file -e` reject exemption; its dry-run ran against the workspace checkouts, where core still holds
+  the local-only 01706c05 (patron a95e77f6's dependency; core landed it as a7e25161), so the exemption looked
+  harmless. In a fresh clone of core origin the D2 motivating deps bd035efe, 3ae052d6 and 01706c05 are all
+  rejected, so the trigger dropped exactly the local-only dependency it must BLOCK (reviewer P2,
+  `checklist-rule-trigger-misses-motivating-case`, recurring). Related: `stale-commit-message-after-rebase`
+  and `ephemeral-evidence-pointer` (A11), where local-only shas were cited as evidence. Dry-run on canary
+  7f64cd9b (2026-12-13.2, added D20's `merge-base --is-ancestor` trigger, dry-run in the workspace): count 3,
+  clone commands 0 (hit).*
 - **G17 A gate-sync commit carries ONLY gate files** (2026-12-03, Avi; `gate-pycache-committed`,
   `gate-pycache-not-ignored`). Applies to any diff that changes `GATE_VERSION` or is a gate sync, in the
   origin repo and in every repo the sync reaches. Allowed paths are exactly the files `sync_gate.py`
