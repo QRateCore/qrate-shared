@@ -1219,17 +1219,18 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   2026-12-18; `e2e-wall-clock-date-word`, recurring; from the reviewer-blocked draft of qrate-online-webapp 15da08b,
   which shipped the fix; v7.spec.ts open). A date word computed from the real clock changes at midnight in the
   app's time zone and near closing time, so the spec goes red at a predictable hour (the online v8 draft was red at
-  23:05 EST). Every E2E assertion on a date word ("today", "tomorrow", "tonight", "yesterday", a weekday) pins the
+  23:05 EST). Every E2E assertion on a date word ("today", "tomorrow", "tonight", "yesterday", a weekday name "Monday" … "Sunday") pins the
   clock first (`page.clock.setFixedTime(...)` / `page.clock.install(...)`, `vi.setSystemTime`), or accepts every
   word the clock can produce. Mocked API data does not pin the browser's clock. An unpinned date-word assertion ⇒
   **P2** (flaky E2E); **P1** if it is red in the run the brief cites. **Trigger** (bash; Playwright specs):
-  `for f in $(git diff --name-only --diff-filter=AM <base>..HEAD -- '*.spec.ts'); do s=$(git show "HEAD:$f"); printf '%s' "$s" | grep -qE 'clock\.(setFixedTime|install|setSystemTime)|useFakeTimers|setSystemTime\(' && continue; printf '%s\n' "$s" | grep -nE "(toHaveText|toContainText|toMatch|getByText|toHaveValue|toBe|toEqual)\(.*\b([Tt]oday|[Tt]omorrow|[Tt]onight|[Yy]esterday|TODAY|TOMORROW)\b" | sed "s|^|$f:|"; done`
+  `for f in $(git diff --name-only --diff-filter=AM <base>..HEAD -- '*.spec.ts'); do s=$(git show "HEAD:$f"); printf '%s' "$s" | grep -qE 'clock\.(setFixedTime|install|setSystemTime)|useFakeTimers|setSystemTime\(' && continue; printf '%s\n' "$s" | grep -nE "(toHaveText|toContainText|toMatch|getByText|toHaveValue|toBe|toEqual)\(.*\b([Tt]oday|[Tt]omorrow|[Tt]onight|[Yy]esterday|TODAY|TOMORROW|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b" | sed "s|^|$f:|"; done`
   — each printed line is READ: a date word the app computes from the clock (a slot label, "Tomorrow, 12:30 pm" for
   a fixture whose day comes from the browser clock) is the finding; fixed UI copy that merely contains the word
   ("No pickup times left today") is not, and the reviewer says which it is per line (round 2: the first wording
   made every printed line a finding). It reads the whole spec the diff touches; a spec that pins the clock anywhere
   is skipped, so read a multi-test spec by hand for tests the pin does not cover. A date word held in a variable
-  first (`const short = 'Today, ' + label`) is read by hand. *Why: the v8 draft asserted "today at" on a slot picked
+  first (`const short = 'Today, ' + label`) and a weekday abbreviation ("Mon", "Tue") are read by hand; weekday
+  names joined the pattern in 2026-12-18.6 (they were listed but not matched). *Why: the v8 draft asserted "today at" on a slot picked
   from the real clock; at 23:05 EST the fourth chip was tomorrow 12:00 am (reviewer P1, 2026-12-18). 15da08b pins
   `page.clock.setFixedTime(new Date('2026-12-17T18:00:00Z'))`; `e2e/v7.spec.ts` (Today, <2nd slot>) still reads the
   real clock (P3, deferred). Dry-run in the 2026-12-18.4 gate commit message.*
@@ -2635,6 +2636,57 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   and `ephemeral-evidence-pointer` (A11), where local-only shas were cited as evidence. Dry-run on canary
   7f64cd9b (2026-12-13.2, added D20's `merge-base --is-ancestor` trigger, dry-run in the workspace): count 3,
   clone commands 0 (hit).*
+  **Every term a rule's prose lists as covered is in its trigger, or the prose says "read by hand"** (2026-12-18,
+  Avi YES 2026-12-18; `checklist-trigger-narrower-than-rule`, recurring; reviewer PROMOTE of the 2026-12-18.4 round).
+  When a new or changed rule lists what it covers — words ("today", "tomorrow"), status codes, syntaxes, file
+  formats, languages, routes — every listed term either occurs in the rule's trigger pattern or is followed in the
+  prose, in the same sentence, by "read by hand". The commit message records, per listed term, a hit or a
+  `known-good:` line (G16 above, G20 for formats). A listed term the trigger cannot see and the prose does not hand
+  to the reader ⇒ **P3** (the rule reports clean for exactly the case it names; **P2** when the term is on a money,
+  safety or allergen path). **Trigger** (python; it lists, per changed rule or bold sub-paragraph that has its own
+  trigger, each item of a parenthesised list of 3+ items, 2+ of them quoted or backticked, none of whose words
+  occurs in the backticked trigger code — `[Tt]`-style classes and backslashes folded; the whole rule is read, not
+  only its changed lines —
+  and that is not followed by "by hand" in the same sentence ("read by hand", "read those by hand" and the other
+  spellings in the checklist all count); a parenthesis holding a date, the rule's header, is skipped):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True,errors='replace').stdout`
+  `L=g('show',f'{h}:.claude/review/checklist.md').split('\n'); ch=set(); n=0`
+  `for l in g('diff','-U0',f'{b}..{h}','--','.claude/review/checklist.md').split('\n'):`
+  `  m=re.match(r'@@ -\S+ \+(\d+)(?:,(\d+))?',l)`
+  `  if m: n=int(m[1]); ch.add(n if m[2]!='0' else n+1); continue`
+  `  if l.startswith('+') and not l.startswith('+++'): ch.add(n); n+=1`
+  `U=[];rid=None`
+  `for i,l in enumerate(L,1):`
+  `  m=re.match(r'^- \*\*([A-G][0-9]+[a-z]?) ',l)`
+  `  if m: rid=m[1]; U.append([rid,i,[]])`
+  `  elif re.match(r'^(#|- )',l): rid=None`
+  `  elif rid and re.match(r'^  \*\*(?!Trigger)[A-Z][a-z]',l): U.append([rid,i,[]])`
+  `  if rid and U: U[-1][2].append(l)`
+  `for r,a,ls in U:`
+  `  if not ch & set(range(a,a+len(ls))): continue`
+  `  t='\n'.join(ls); k=re.search(r'\*\*Trigger',t)`
+  `  if not k: continue`
+  `  pro=re.sub(r'\s+',' ',t[:k.start()])`
+  `  trg=re.sub(r'\[([A-Za-z])([A-Za-z])\]',r'\2',re.sub(r'\\','',' '.join(re.findall(r'`([^`]+)`',t[k.start():])))).lower()`
+  `  for en in re.finditer(r'\(([^()]{3,200})\)',pro):`
+  `    if re.search(r'\b20[0-9][0-9]-[0-9][0-9]-[0-9][0-9]\b',en[1]): continue`
+  `    items=[x.strip() for x in re.split(r',|;| / | or ',en[1]) if x.strip()]`
+  `    if len(items)<3 or sum(bool(re.match(r'^["`]',x)) for x in items)<2: continue`
+  `    if re.match(r'[^.]*by hand',pro[en.end():en.end()+120]): continue`
+  `    for it in items:`
+  `      if 'by hand' in it: continue`
+  `      W=[w.lower() for w in re.findall(r'[A-Za-z][A-Za-z0-9_]{2,}',it) if w.lower() not in ('the','and','any','all','for','with','name','names')]`
+  `      if W and not any(w in trg for w in W): print(f'{r}: "{it}" (from: ({en[1][:70]})) is not in the trigger and not marked read by hand')`
+  `EOF`
+  — each printed item is READ: an item the rule says its trigger catches is the finding; an item that only
+  describes context (example routes, commands, doc names) is not, and the reviewer says which per item. A list
+  written without parentheses, or with fewer than two quoted items, is read by hand. *Why: 2026-12-18.4's C23
+  listed "a weekday" among the date words it covers, but its grep matched only today / tomorrow / tonight /
+  yesterday, so an unpinned `toHaveText('Monday, 12:30 pm')` printed nothing (reviewer P3); in the same round A15's
+  quiet exemption accepted any ONE of the status codes the rule lists (reviewer P3). Dry-run in the 2026-12-18.6
+  gate commit message.*
 - **G17 A gate-sync commit carries ONLY gate files** (2026-12-03, Avi; `gate-pycache-committed`,
   `gate-pycache-not-ignored`). Applies to any diff that changes `GATE_VERSION` or is a gate sync, in the
   origin repo and in every repo the sync reaches. Allowed paths are exactly the files `sync_gate.py`
