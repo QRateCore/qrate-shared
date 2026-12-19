@@ -49,6 +49,9 @@ It is **enforced by hooks that ship inside every repo**. Agents don't have to re
      summary line (`N passed / M failed`) and, for E2E specs you touched, the run that executed them.
      It will verify these, not take them on faith.
    - anything deliberately out of scope.
+   - for a diet / allergen filter change: the before/after comparison on REAL dev menus for EVERY entry point the
+     diff touches, with newly hidden / newly shown counts per entry point (checklist D30). It is a required brief
+     item: a brief without it, or missing a touched entry point, is a P1 BLOCK (D31).
    Do **not** hand it your reasoning or conclusions. Its value is reading the code cold.
 3. **PASS:** the push unlocks. Run the normal protocol: `git fetch origin && git rebase origin/main &&
    git push origin main`. Rebasing usually keeps the PASS: the key is a hash of the diff with 3

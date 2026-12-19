@@ -363,11 +363,13 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   newer release than the builder ran, explore a different path and turn `main` red with no code change. Every
   such dependency the diff adds or edits is pinned exactly: `==X.Y.Z` in `requirements*.txt` / `pyproject.toml`,
   `"X.Y.Z"` (no `^` / `~`) in `package.json`. A range ⇒ **P2**. **Trigger:**
-  `git diff <base>..HEAD -- '*requirements*.txt' '*pyproject.toml' '*setup.cfg' '*package.json' | grep -nE '^\+.*(hypothesis|schemathesis|[Ff]aker|fast-check|jsverify)' | grep -vE '(==[0-9][0-9.]*["'\'',]*[[:space:]]*(#.*)?$|"[[:space:]]*:[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"|=[[:space:]]*(\{[[:space:]]*version[[:space:]]*=[[:space:]]*)?"[0-9]+\.[0-9]+\.[0-9]+")'`
+  `git diff <base>..HEAD -- '*requirements*.txt' '*pyproject.toml' '*setup.cfg' '*package.json' | grep -nE '^\+.*(hypothesis|schemathesis|[Ff]aker|fast-check|jsverify)' | grep -vE '(hypothesis|schemathesis|[Ff]aker|fast-check|jsverify)[A-Za-z0-9_.-]*(\[[^]]*\])?(==[0-9][0-9.]*["'\'',]*|"[[:space:]]*:[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+",?|[[:space:]]*=[[:space:]]*(\{[[:space:]]*version[[:space:]]*=[[:space:]]*"[0-9]+\.[0-9]+\.[0-9]+"[[:space:]]*(,[^}]*)?\}|"[0-9]+\.[0-9]+\.[0-9]+"))[[:space:]]*(#.*)?$'`
   — any output is the finding. The filter drops every exact form: `==X.Y.Z` in `requirements*.txt`, `setup.cfg` and
   a PEP 621 `pyproject.toml` list (`"hypothesis==6.176.1",`), Poetry's `hypothesis = "6.176.1"` and
   `hypothesis = {version = "6.176.1"}`, and package.json's `"fast-check": "4.11.0"`; `>=`, `~=`, `^`, `~` and a bare
-  name still print (2026-12-17.4; the first filter printed the PEP 621 and Poetry pins). When the diff ADDS a test that imports one of them
+  name still print (2026-12-17.4; the first filter printed the PEP 621 and Poetry pins). Every exact form is tied to
+  the package name and anchored at the line end (2026-12-18.1): before, a range followed by a marker such as
+  `hypothesis>=6.100; python_full_version == "3.11.4"` was dropped because the marker's version looked like a pin. When the diff ADDS a test that imports one of them
   (`git diff <base>..HEAD | grep -nE '^\+[[:space:]]*(from hypothesis|import hypothesis|from schemathesis|from faker|.*from .(fast-check|@faker-js/faker).)'`),
   also read its spec on HEAD (`git grep -nE '(hypothesis|schemathesis|[Ff]aker|fast-check)' HEAD -- '*requirements*.txt' '*pyproject.toml' '*package.json'`).
   *Why: 96055a49 added `hypothesis>=6.100`; core dev run e5ce87a4 (2026-12-15) installed 6.176.0 and failed
@@ -667,9 +669,9 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   summary line in the brief. A regex that stops matching only shows on a real database: the race model never
   parks its actor, so the seeds red when the DB step runs and test nothing where it is skipped. Hook left behind
   ⇒ **P1**. **Trigger** (from core's root; collects
-  every SQL-shaped regex passed to a call in a fuzz / chaos test file — a `HOOKS.add` pattern, a `Writer(...)`
-  read, a module constant such as `OWNER_READ` — and prints each one that matches a changed source file FEWER
-  times at HEAD than at base):
+  every SQL-shaped regex passed to a hook registration in a fuzz / chaos test file — a `HOOKS.add` or `FAULTS.arm`
+  pattern, a `Writer(...)` read, given inline or as a module constant such as `OWNER_READ` — and prints each one that matches a changed source file FEWER
+  times at HEAD than at base; only hook registrations are collected, as below):
   `python3 - <base> HEAD <<'EOF'`
   `import ast,re,subprocess as s,sys`
   `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True).stdout`
@@ -1319,7 +1321,8 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   b04a9f68 / a725c544 / 095b4c54 / 83830512 recorded a replay, so the leak was found only by a reviewer
   reading dev data by hand. On 5a9fb08b, a replay for a sesame, soy or dairy diner would have listed
   Chili-Garlic and Tikka Masala as newly visible: their allergens are on the dish's own tags and on none
-  of their options.*
+  of their options.* D30 (2026-12-18) extends this replay to every entry point the diff touches, with counts per
+  entry point, and D31 puts it in the review brief.
 
 - **D15 Every canary spec that reaches a changed control moves with the release, not only the one you
   thought of** (2026-12-08, Avi; `canary-not-moved-with-webapp`, recurring; extends D10; from patron
@@ -1654,18 +1657,108 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   when the set guards allergens or a diet (a dish the guest's saved filters hide can be offered or added), else
   **P2**; no loading-state test ⇒ **P2**. A server route whose missing and empty params mean different things says
   so in its OpenAPI description (D7 covers that doc). **Trigger** (`<code>` = `-- . ':!*.test.*' ':!*__tests__*'
-  ':!*.spec.*' ':!e2e/*' ':!*.d.ts'`): scope, every hit read:
+  ':!*.spec.*' ':!e2e/*' ':!*.d.ts' ':!*Tests.swift'`): scope, every hit read:
   `git diff <base>..HEAD <code> | grep -E '^\+[^+]' | grep -niE "(dietary|allergens?|diet|filters?|excludes?|exclusions?)['\"]?[[:space:]]*:[^,;]*(\.join\(|\?\?|\|\||\? *\{|diet\.|filters?\.)|(searchParams|params|query|qs)\.(set|append)\(['\"](dietary|allergens?|diet|filters?)|[?&](dietary|allergens?|diet|filters?)=|URLQueryItem\(name: *\"(dietary|allergens?|diet|filters?)"`
   — for each hit that reaches a server request, name every input that decides the set and the condition the send
   waits on; mechanical finding form: the scope prints at least one line and
-  `git diff <base>..HEAD -- '*.test.*' '*__tests__*' | grep -E '^\+[^+]' | grep -ciE "loading|not (yet )?loaded|before[^.]{0,30}load|token-only|isLoading|hydrat|profile (is )?(still )?(pending|unknown)"`
+  `git diff <base>..HEAD -- '*.test.*' '*__tests__*' '*Tests.swift' | grep -E '^\+[^+]' | grep -ciE "loading|not (yet )?loaded|before[^.]{0,30}load|token-only|isLoading|hydrat|profile (is )?(still )?(pending|unknown)"`
   is 0. *Why: 9dd5da65 sent the guest's active Kar diet to the Sage routes as comma lists, always, "empty = no
   filters" (`karDietClash.tsx` `karSageDietQuery`, `lib/sage/dietQuery.ts:22`), so while a signed-in diner's profile
   was still loading, or after `/diner/profile` failed, the phone sent empty lists, core skipped its profile fallback
   and a peanut dish could be claimed into the cart (reviewer P1, 2026-12-17). fca4da09 sends the diet only when it is
   the whole diet (`sageDietKnown`: a guest, or a signed-in diner whose profile prefs are loaded;
   `KarDietFilterProvider sendToServer`) and tests the loading, token-only and loaded profiles. Dry-run in the
-  2026-12-17.4 gate commit message.*
+  2026-12-17.4 gate commit message. iOS XCTest files (`*Tests.swift`) count as tests (2026-12-18.1): before, a
+  qrate-patron-ios diff with its loading-state test was still a finding.*
+
+- **D30 A diet / allergen filter change is compared on REAL dev menus at every entry point it touches, with newly
+  hidden / newly shown counts per entry point** (2026-12-18, Avi YES 2026-12-18; `safety-filter-no-real-menu-replay`,
+  recurring; from core 9505bc99 / patron be7f5446 / recommender 038a2c3). Extends D14 (which asks for one dev Anant
+  replay) to every door a diner reaches the verdict through. For any diff that changes diet or allergen filtering, the
+  builder runs a before/after comparison over REAL dev menus (dev Anant at least, plus any other dev restaurant the
+  change targets; fixtures do not count, D13 covers those) at `<base>` and at HEAD, through EVERY entry point the diff
+  touches, and records per entry point the dishes / drinks / options newly hidden and newly shown. Entry points (a
+  diff that changes a SHARED module reaches every entry point of its repo): core `/diner/menu`
+  (`routes/diner_menu.py` `_filter_menu_safe`), public `?dietary=` (`routes/public.py`), the Sage routes
+  (`routes/sage_diet.py`, `diner_rec.py`, `table_device_order.py`: rec, sage-orders, claim), top picks
+  (`routes/diner_recommendations.py`, `diner_dislike.py`), Bartender (`routes/diner_cocktail_recommendations.py`),
+  Sommelier (`routes/diner_wine_diet.py`), pairings (`qrate_shared/pairing_conflicts.py`), waiter seat diet
+  (`routes/table_guest_dietary.py`), shared: `qrate_shared/dietary.py`, `routes/dietary_constants.py`,
+  `_choices_diet.py`, `dietary_applicability.py`; recommender stage0 (`filters/stage0.py`; shared
+  `constants/dietary.py`); patron Kar filters (`karFilters.ts`), `karDietClash.tsx` (For You, quick order, Order
+  again, Add one for me), the vocab-failed fallback (any changed `vocabFailed` line), Sommelier (`KarSommelier.tsx`,
+  `useWineDietFacts.ts`), Bartender (`KarBartender.tsx`, `useCocktailCatalog.ts`), Sage (`lib/sage/*.ts`,
+  `KarSage*.tsx`), shared: `mosaicDiet.ts`, `mosaicCanonicalVocab.ts`, `addGuard.ts`, `karAllergenGuard.ts`,
+  `dietary-implied-allergens.ts`, `memberDietaryFilter.ts`; waiter seat warnings (`lib/tablet/menuModel.ts`
+  `guestFit`, `profilePrefs.ts`, `seating.ts`); qrate-online-webapp guest diet filters (`lib/menu/filters.ts`,
+  `sheetFilters.ts`, `m8/DietTray.tsx`); qrate-drinks-webapp filters (`lib/drinks/filters.ts`). A diet / allergen
+  filter outside these files (any other repo, e.g. qrate-patron-ios, or a new door) is silent in the trigger: the
+  reviewer applies D30 and D31 by hand there, and the diff that adds such a door adds its row to `E`. An entry point the change cannot move may be recorded as
+  `0 / 0` only after it was run. The record is in the commit message (as D14). A touched entry point the comparison
+  does not name, no newly hidden / newly shown counts, or a comparison over fixtures only ⇒ **P1**; any dish carrying
+  an allergen the diner holds that is newly shown at any entry point is D14's P1. The reviewer re-runs at least one
+  entry point. **Trigger** (python, from the repo root; prints `MISSING <entry point> <- <file>` for each touched
+  entry point the comparison paragraphs (those that say replay, before/after, base vs HEAD or comparison) do not
+  name, `NO-COMPARISON`, `NO-REAL-MENU` or `NO-COUNTS`; nothing when the diff changes no diet line in a mapped file;
+  with a third argument it reads that file instead of the commit messages, for D31):
+  `python3 - <base> HEAD [<brief-file>] <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True).stdout`
+  `E=[('core','/diner/menu',r'routes/diner_menu\.py$',r'/diner/menu|diner_menu|_filter_menu_safe'),`
+  ` ('core','public ?dietary=',r'routes/public\.py$',r'\?dietary=|routes/public|public\.py|public\.get_restaurant_menu'),`
+  ` ('core','Sage routes',r'routes/(sage_diet|diner_rec|table_device_order)\.py$',r'\bsage'),`
+  ` ('core','recommendations / top picks',r'routes/(diner_recommendations|diner_dislike)\.py$',r'diner_recommendations|top.?picks'),`
+  ` ('core','Bartender',r'routes/diner_cocktail_recommendations\.py$',r'bar ?tender|cocktail'),`
+  ` ('core','Sommelier',r'routes/diner_wine_diet\.py$',r'sommelier|wine.?diet'),`
+  ` ('core','pairings',r'qrate_shared/pairing_conflicts\.py$',r'pairing'),`
+  ` ('core','waiter seat diet',r'routes/table_guest_dietary\.py$',r'seat|table.?guest'),`
+  ` ('rec','stage0',r'filters/stage0\.py$',r'stage.?0'),`
+  ` ('patron','Kar filters',r'kar/karFilters\.ts$',r'kar ?filter'),`
+  ` ('patron','karDietClash',r'kar/karDietClash\.tsx$',r'kardietclash|diet.?clash'),`
+  ` ('patron','vocab-failed fallback',r'^$',r'vocab.?fail'),`
+  ` ('patron','Sommelier',r'kar/KarSommelier\.tsx$|useWineDietFacts\.ts$',r'sommelier'),`
+  ` ('patron','Bartender',r'kar/KarBartender\.tsx$|useCocktailCatalog\.ts$',r'bar ?tender'),`
+  ` ('patron','Sage',r'lib/sage/[^/]+\.ts$|kar/KarSage[A-Za-z]*\.tsx$',r'\bsage'),`
+  ` ('waiter','seat warnings',r'lib/tablet/(menuModel|profilePrefs|seating)\.ts$',r'guestfit|seat'),`
+  ` ('online','online ordering diet filters',r'lib/menu/(filters|sheetFilters)\.ts$|m8/DietTray\.tsx$',r'\bonline|diet ?tray|sheetfilters'),`
+  ` ('drinks','drinks app filters',r'lib/drinks/filters\.ts$',r'drinks')]`
+  `SH={'core':r'qrate_shared/dietary\.py$|routes/(dietary_constants|_choices_diet|dietary_applicability)\.py$',`
+  ` 'rec':r'qrate_recommender/constants/dietary\.py$',`
+  ` 'patron':r'core/(mosaicDiet|mosaicCanonicalVocab|addGuard)\.ts$|kar/karAllergenGuard\.ts$|dietary-implied-allergens\.ts$|memberDietaryFilter\.ts$'}`
+  `D=r'^[+-](?![+-]).*(allerg|diet|vegan|vegetarian|halal|kosher|gluten|dairy|vocab)'`
+  `F={f:g('diff',f'{b}..{h}','--',f) for f in g('diff','--name-only',f'{b}..{h}').split() if not re.search(r'__tests__|/tests?/|\.test\.|\.spec\.|(^|/)test_|\.d\.ts$',f)}`
+  `F={f:d for f,d in F.items() if re.search(D,d,re.I|re.M)}`
+  `need={}`
+  `for grp,ep,fr,_ in E:`
+  `  for f,d in F.items():`
+  `    if re.search(fr,f) or re.search(SH.get(grp,'^$'),f) or (ep.startswith('vocab') and re.search(r'^[+-](?![+-]).*vocab.?failed',d,re.I|re.M)): need.setdefault(ep+' ('+grp+')',(f,_))`
+  `if need:`
+  `  t=open(sys.argv[3]).read() if len(sys.argv)>3 else g('log','--format=%B',f'{b}..{h}')`
+  `  c='\n'.join(p for p in re.split(r'\n\s*\n',t) if re.search(r'replay|before.?(/|and|vs\.?)?.?after|base vs\.? ?head|comparison',p,re.I))`
+  `  if not c: print('NO-COMPARISON', sorted(need))`
+  `  else:`
+  `    for ep,(f,n) in sorted(need.items()):`
+  `      if not re.search(n,c,re.I): print('MISSING',ep,'<-',f)`
+  `    if not re.search(r'(?-i:dev [A-Z][a-z])|/restaurants/[0-9a-f]|\banant\b|farm ?\+ ?oak|pipeline cafe',c,re.I): print('NO-REAL-MENU')`
+  `    if not re.search(r'newly (hidden|visible|shown)',c,re.I): print('NO-COUNTS')`
+  `EOF`
+  — every printed line is the finding. A new diet entry point (a route or a door that calls the verdict) is added to
+  `E` in the same diff that adds it. *Why: 9505bc99 changed `qrate_shared/dietary.py`, `public.py`, `sage_diet.py`
+  and the cocktail route, but its replay ran only `diner_menu._filter_menu_safe` (core), `applyKarFilters` (patron)
+  and `stage0.hard_filter` (recommender); the reviewer found the public `?dietary=` branch unreplayed (P3,
+  2026-12-18) and a Bartender / core divergence on be7f5446 (P3), and the first round of the same batch carried no
+  comparison at all (P1 ×3). Dry-run in the 2026-12-18.1 gate commit message.*
+- **D31 The review brief of a diet / allergen filter change carries the D30 comparison, per entry point**
+  (2026-12-18, Avi YES 2026-12-18; same trap and commits as D30). Whenever D30's trigger has scope (it prints
+  anything when run on the commit messages, or the diff changes a mapped file's diet lines), the builder's brief
+  itself states the real-menu before/after comparison for every touched entry point with its newly hidden / newly
+  shown counts; a pointer such as "the replay is in the commit message" does not count. A brief that lacks the
+  comparison or omits an entry point the diff touches ⇒ **P1 BLOCK**, even when the commit message has it (the brief
+  is what tells the reviewer what was proven). In a batched review, run it per repo. **Trigger:** save the brief to a
+  file and run D30's script with it as the third argument, `python3 - <base> HEAD <brief-file>`; every printed line
+  is the finding. *Why: the first-round brief of the 9505bc99 / be7f5446 / 038a2c3 batch had no comparison and the
+  re-review brief only said the replay was "recorded in both commit messages", so the missing entry points surfaced
+  only when the reviewer replayed by hand. Dry-run in the 2026-12-18.1 gate commit message.*
 
 ### Release trains
 
