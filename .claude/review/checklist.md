@@ -1915,22 +1915,22 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True).stdout`
   `E=[('core','/diner/menu',r'routes/diner_menu\.py$',r'/diner/menu|diner_menu|_filter_menu_safe'),`
   ` ('core','public ?dietary=',r'routes/public\.py$',r'\?dietary=|routes/public|public\.py|public\.get_restaurant_menu'),`
-  ` ('core','Sage routes',r'routes/(sage_diet|diner_rec|table_device_order)\.py$',r'\bsage'),`
-  ` ('core','recommendations / top picks',r'routes/(diner_recommendations|diner_dislike)\.py$',r'diner_recommendations|top.?picks'),`
-  ` ('core','Bartender',r'routes/diner_cocktail_recommendations\.py$',r'bar ?tender|cocktail'),`
-  ` ('core','Sommelier',r'routes/diner_wine_diet\.py$',r'sommelier|wine.?diet'),`
-  ` ('core','pairings',r'qrate_shared/pairing_conflicts\.py$',r'pairing'),`
-  ` ('core','waiter seat diet',r'routes/table_guest_dietary\.py$',r'seat|table.?guest'),`
-  ` ('rec','stage0',r'filters/stage0\.py$',r'stage.?0'),`
-  ` ('patron','Kar filters',r'kar/karFilters\.ts$',r'kar ?filter'),`
-  ` ('patron','karDietClash',r'kar/karDietClash\.tsx$',r'kardietclash|diet.?clash'),`
-  ` ('patron','vocab-failed fallback',r'^$',r'vocab.?fail'),`
-  ` ('patron','Sommelier',r'kar/KarSommelier\.tsx$|useWineDietFacts\.ts$',r'sommelier'),`
-  ` ('patron','Bartender',r'kar/KarBartender\.tsx$|useCocktailCatalog\.ts$',r'bar ?tender'),`
-  ` ('patron','Sage',r'lib/sage/[^/]+\.ts$|kar/KarSage[A-Za-z]*\.tsx$',r'\bsage'),`
-  ` ('waiter','seat warnings',r'lib/tablet/(menuModel|profilePrefs|seating)\.ts$',r'guestfit|seat'),`
-  ` ('online','online ordering diet filters',r'lib/menu/(filters|sheetFilters)\.ts$|m8/DietTray\.tsx$',r'\bonline|diet ?tray|sheetfilters'),`
-  ` ('drinks','drinks app filters',r'lib/drinks/filters\.ts$',r'drinks')]`
+  ` ('core','Sage routes',r'routes/(sage_diet|diner_rec|table_device_order)\.py$',r'(?-i:(?<![a-z])|(?=[A-Z]))sage'),`
+  ` ('core','recommendations / top picks',r'routes/(diner_recommendations|diner_dislike)\.py$',r'diner_recommendations|\btop.?picks'),`
+  ` ('core','Bartender',r'routes/diner_cocktail_recommendations\.py$',r'(?-i:(?<![a-z])|(?=[A-Z]))bar ?tender|(?-i:(?<![a-z])|(?=[A-Z]))cocktail'),`
+  ` ('core','Sommelier',r'routes/diner_wine_diet\.py$',r'(?-i:(?<![a-z])|(?=[A-Z]))sommelier|(?-i:(?<![a-z])|(?=[A-Z]))wine.?diet'),`
+  ` ('core','pairings',r'qrate_shared/pairing_conflicts\.py$',r'(?-i:(?<![a-z])|(?=[A-Z]))pairing'),`
+  ` ('core','waiter seat diet',r'routes/table_guest_dietary\.py$',r'(?-i:(?<![a-z])|(?=[A-Z]))seat|(?-i:(?<![a-z])|(?=[A-Z]))table.?guest'),`
+  ` ('rec','stage0',r'filters/stage0\.py$',r'(?-i:(?<![a-z])|(?=[A-Z]))stage.?0'),`
+  ` ('patron','Kar filters',r'kar/karFilters\.ts$',r'(?-i:(?<![a-z])|(?=[A-Z]))kar ?filter'),`
+  ` ('patron','karDietClash',r'kar/karDietClash\.tsx$',r'(?-i:(?<![a-z])|(?=[A-Z]))kar ?diet.?clash|(?-i:(?<![a-z])|(?=[A-Z]))diet.?clash'),`
+  ` ('patron','vocab-failed fallback',r'^$',r'(?-i:(?<![a-z])|(?=[A-Z]))vocab.?fail'),`
+  ` ('patron','Sommelier',r'kar/KarSommelier\.tsx$|useWineDietFacts\.ts$',r'(?-i:(?<![a-z])|(?=[A-Z]))sommelier'),`
+  ` ('patron','Bartender',r'kar/KarBartender\.tsx$|useCocktailCatalog\.ts$',r'(?-i:(?<![a-z])|(?=[A-Z]))bar ?tender'),`
+  ` ('patron','Sage',r'lib/sage/[^/]+\.ts$|kar/KarSage[A-Za-z]*\.tsx$',r'(?-i:(?<![a-z])|(?=[A-Z]))sage'),`
+  ` ('waiter','seat warnings',r'lib/tablet/(menuModel|profilePrefs|seating)\.ts$',r'(?-i:(?<![a-z])|(?=[A-Z]))guest.?fit|(?-i:(?<![a-z])|(?=[A-Z]))seat'),`
+  ` ('online','online ordering diet filters',r'lib/menu/(filters|sheetFilters)\.ts$|m8/DietTray\.tsx$',r'(?<![\w-])online(?![\w-])|(?-i:(?<![a-z])|(?=[A-Z]))diet ?tray|(?-i:(?<![a-z])|(?=[A-Z]))sheet.?filters'),`
+  ` ('drinks','drinks app filters',r'lib/drinks/filters\.ts$',r'(?<![\w-])drinks?.?(app|filters?)|lib/drinks')]`
   `SH={'core':r'qrate_shared/dietary\.py$|routes/(dietary_constants|_choices_diet|dietary_applicability)\.py$',`
   ` 'rec':r'qrate_recommender/constants/dietary\.py$',`
   ` 'patron':r'core/(mosaicDiet|mosaicCanonicalVocab|addGuard)\.ts$|kar/karAllergenGuard\.ts$|dietary-implied-allergens\.ts$|memberDietaryFilter\.ts$'}`
@@ -1943,20 +1943,21 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `    if re.search(fr,f) or re.search(SH.get(grp,'^$'),f) or (ep.startswith('vocab') and re.search(r'^[+-](?![+-]).*vocab.?failed',d,re.I|re.M)): need.setdefault(ep+' ('+grp+')',(f,_))`
   `if need:`
   `  t=open(sys.argv[3]).read() if len(sys.argv)>3 else g('log','--format=%B',f'{b}..{h}')`
-  `  c='\n'.join(p for p in re.split(r'\n\s*\n',t) if re.search(r'replay|before.?(/|and|vs\.?)?.?after|base vs\.? ?head|comparison',p,re.I))`
+  `  c='\n'.join(p for p in re.split(r'\n\s*\n',t) if re.search(r'\breplay|\bbefore.?(/|and|vs\.?)?.?after|\bbase vs\.? ?head|\bcomparison',p,re.I))`
   `  if not c: print('NO-COMPARISON', sorted(need))`
   `  else:`
   `    for ep,(f,n) in sorted(need.items()):`
   `      if not re.search(n,c,re.I): print('MISSING',ep,'<-',f)`
-  `    if not re.search(r'(?-i:dev [A-Z][a-z])|/restaurants/[0-9a-f]|\banant\b|farm ?\+ ?oak|pipeline cafe',c,re.I): print('NO-REAL-MENU')`
-  `    if not re.search(r'newly (hidden|visible|shown)',c,re.I): print('NO-COUNTS')`
+  `    if not re.search(r'(?-i:\bdev (?!(Code)?Pipeline\b|Deploy|E2E|CI\b)[A-Z][a-z])|/restaurants/[0-9a-f]|\banant\b|\bfarm ?\+ ?oak|\bpipeline cafe',c,re.I): print('NO-REAL-MENU')`
+  `    if not re.search(r'\bnewly (hidden|visible|shown)',c,re.I): print('NO-COUNTS')`
   `EOF`
   — every printed line is the finding. A new diet entry point (a route or a door that calls the verdict) is added to
   `E` in the same diff that adds it. *Why: 9505bc99 changed `qrate_shared/dietary.py`, `public.py`, `sage_diet.py`
   and the cocktail route, but its replay ran only `diner_menu._filter_menu_safe` (core), `applyKarFilters` (patron)
   and `stage0.hard_filter` (recommender); the reviewer found the public `?dietary=` branch unreplayed (P3,
   2026-12-18) and a Bartender / core divergence on be7f5446 (P3), and the first round of the same batch carried no
-  comparison at all (P1 ×3). Dry-run in the 2026-12-18.1 gate commit message.*
+  comparison at all (P1 ×3). Dry-run in the 2026-12-18.1 gate commit message. 2026-12-19.2 anchored every name pattern
+  (G16 decoy rule): `\bonline` and `drinks` had matched the repo names `qrate-online-webapp` / `qrate-drinks-webapp`.*
 - **D31 The review brief of a diet / allergen filter change carries the D30 comparison, per entry point**
   (2026-12-18, Avi YES 2026-12-18; same trap and commits as D30). Whenever D30's trigger has scope (it prints
   anything when run on the commit messages, or the diff changes a mapped file's diet lines), the builder's brief
@@ -2078,14 +2079,43 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   run at the reviewed HEAD (transcript path + its `N passed` line). `--list`, `tsc`, a scheduled run, or a
   run of an image that predates the change is not evidence. Missing evidence for a qrate-canary change
   = **P1 BLOCK**. Applies to every canary-spec change, scheduled or not (E3 still governs arming).
-- **E7 Scheduling a canary rewrites what still says it is unscheduled, in the same commit** (2026-11-29, Avi;
-  `stale-doc-after-contract-change`, recurring). **Trigger:** a diff that adds a `"scheduleName"` to
-  `infrastructure/canary-schedule-map.json`. For each added `canaryKey`, run
-  `git grep -n -B6 -A6 '<key>' HEAD -- playwright.config.ts src/__tests__/schedule-coverage-guard.spec.ts | grep -iE 'unschedul|no schedule row|on-demand only'`
-  and read the hits that belong to that key's own `KNOWN_EXCEPTIONS` entry or project block. Each must be
-  removed or rewritten in the same commit; a leftover is **P3**. *Why: the first tablet-take-order schedule
+- **E7 Scheduling a canary rewrites what still says it is unscheduled, in the same commit: its spec header and
+  canary doc too, wrapped lines joined** (2026-11-29, Avi; `stale-doc-after-contract-change`, recurring; widened
+  2026-12-19, Avi YES 2026-12-18, from canary d2144bd / cfd4864). The canary case of A13. **Trigger:** a diff that adds
+  a `"scheduleName"` to `infrastructure/canary-schedule-map.json` for a canary key that had none (a DISABLED
+  `onDemandOnly` row counts: "no schedule row" is false from then on). For each such key the trigger reads the key's
+  project block in `playwright.config.ts`, its `KNOWN_EXCEPTIONS` entry in
+  `src/__tests__/schedule-coverage-guard.spec.ts`, its spec file (the project's `testMatch`, header included) and
+  `docs/canaries/<key>.md`; it strips each line's comment marker and joins the lines, so a phrase that wraps onto the
+  next comment line is still one phrase, and prints every "unscheduled", "no schedule row", "no schedule-map row",
+  "not scheduled", "on-demand only" or "no cron" with its file and line ("never scheduled" is left out: next to a
+  DISABLED row it means "never enabled", which stays true) (python, from the repo root):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,json,subprocess as s,sys`
+  `b,h=sys.argv[1:]; g=lambda *a: s.run(['git',*a],capture_output=True).stdout.decode('utf-8','replace')`
+  `R=lambda r: {(x['canaryKey'],x.get('project',x['canaryKey'])) for x in json.loads(g('show',f'{r}:infrastructure/canary-schedule-map.json') or '[]') if x.get('scheduleName')}`
+  `P=re.compile(r'\bunschedul|no schedule(-map)? row|not scheduled|on-demand only|no cron',re.I)`
+  `def hits(f,keys=()):`
+  `  t,o='',[]`
+  `  for i,l in enumerate(g('show',f'{h}:{f}').split('\n'),1): c=re.sub(r'^\s*(/\*+|\*+/?|//+|#+|>)?\s*','',l); o+=[i]*(len(c)+1); t+=c+' '`
+  `  B=[0]+[m.start() for m in re.finditer(r"\},|'[a-z0-9_.-]+':\s",t)]+[len(t)]`
+  `  for m in P.finditer(t):`
+  `    a=max(x for x in B if x<=m.start()); z=min(x for x in B if x>m.start())`
+  `    if not keys or any(f"'{k}'" in t[a:z] for k in keys): print(f'{f}:{o[m.start()]}: ...{t[max(0,m.start()-60):m.end()+30]}...')`
+  `for k,p in sorted(R(h)-R(b)):`
+  `  m=re.search(r"name: '%s',\s*testMatch: '([^']+)'"%re.escape(p),g('show',f'{h}:playwright.config.ts'))`
+  `  for f in ('playwright.config.ts','src/__tests__/schedule-coverage-guard.spec.ts'): hits(f,(k,p))`
+  `  for f in ('src/'+(m[1] if m else k+'-pipeline.spec.ts'),f'docs/canaries/{k}.md'): hits(f)`
+  `EOF`
+  — each printed line is removed or rewritten in the same commit to say what the row is (e.g. "a DISABLED
+  onDemandOnly dev row, never enabled"); a leftover is **P3**. Any other doc that names the key, such as a README or a
+  `docs/` page other than `docs/canaries/<key>.md`, is read by hand. *Why: the first tablet-take-order schedule
   commit left its KNOWN_EXCEPTIONS entry and the `playwright.config.ts` project comment saying "unscheduled";
-  5a47491 rewrote both.*
+  5a47491 rewrote both. d2144bd gave seven on-demand canaries a DISABLED onDemandOnly dev row and left "on demand only
+  (no schedule row)" in six spec headers; cfd4864 rewrote five and missed `kar-alcohol-diet-exempt-pipeline.spec.ts:38`,
+  where "(no schedule" ends line 38 and "row)" opens line 39. The old trigger read only `playwright.config.ts` and
+  the guard, one line at a time, so it printed none of the six; e384b70 fixed the last one. Dry-run in the
+  2026-12-19.2 gate commit message.*
 - **E8 A canary edited ahead of the app keeps its non-dev rows code-OFF, with a note naming the unblocking
   release** (2026-12-03, Avi; `canary-env-skew-v-next-assertions`, recurring). A canary edited to assert a
   patron or waiter behaviour that is not yet on staging/prod keeps every non-dev schedule row OFF IN CODE,
@@ -2382,6 +2412,45 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   never seen red. b1d04ed added the `Not mutation-proven:` line naming them. Same trap: owner-mobile-dine-in
   omds-11 (2026-11-17), kat-08 and kpcs-02 (2026-12-10, kpcs's `KNOWN_EXCEPTIONS` claimed the phone group
   mutation-tested).*
+
+- **E22 A canary precondition message that names a cause names the server's WHOLE rule** (2026-12-19, Avi YES
+  2026-12-18; `canary-precondition-message-partial-rule`; from canary d2144bd, fixed in 3abd65f). When a canary step
+  asserts a fixture precondition and its failure message says WHY it failed (a flag is off, the venue is not a hotel,
+  a setting, a service model), the cause it names matches the server code that decides that precondition in full:
+  every part of an AND that can be the false one, every arm of an OR. A message that names one part of a several-part
+  rule sends triage to the wrong knob (re-provisioning a flag while the venue type is what changed). The builder opens
+  the server code behind the asserted field and names it (file and function) in the commit message. A message that
+  names only part of the rule ⇒ **P3**; **P2** when it also says "fixture gap, not a product fault", since
+  canary-authoring Rule 4 then points triage away from a real regression. **Trigger** (python, from the repo root;
+  prints each string literal on an added spec or helper line, with `expect(`, `Error(`, `fail(`, `assert` or `skip(`
+  on that line or the 3 above, that names a configuration cause and whose cause clause (after the first `: `, ` — `
+  or ` because `) holds no "and", "or", "nor", "either" or "both", so it names ONE condition):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True,errors='replace').stdout`
+  `C=r'\bflag|\bis off|\bis on|\bturned (on|off)|\bnot an? |\bsetting|\benabled|\bdisabled|\bservice.?model|\bestablishment|\bconfigured|\bfixture gap'`
+  `f,n,ctx='',0,[]`
+  `for l in g('diff','-U3',f'{b}..{h}','--','src/*.spec.ts','src/helpers/',':!src/__tests__/').split('\n'):`
+  `  if l.startswith('+++ '): f=l[6:]; continue`
+  `  m=re.match(r'@@ -\S+ \+(\d+)',l)`
+  `  if m: n=int(m[1])-1; ctx=[]; continue`
+  `  if l[:1] not in (' ','+') or l.startswith('+++'): continue`
+  `  n+=1; ctx=(ctx+[l[1:]])[-4:]`
+  `  if l[0]!='+' or not re.search(r'expect\(|Error\(|fail\(|\bassert|skip\(',' '.join(ctx)): continue`
+  `  for q in re.finditer(r"""'((?:[^'\\]|\\.){20,})'|"((?:[^"\\]|\\.){20,})"|`((?:[^`\\]|\\.){20,})`""",l[1:]):`
+  `    t=next(x for x in q.groups() if x); c=re.split(r': | — | because ',t,maxsplit=1)[-1]`
+  `    if re.search(C,t,re.I) and not re.search(r'\b(and|or|nor|either|both)\b',c,re.I): print(f'{f}:{n}: {t[:150]}')`
+  `EOF`
+  — each printed message is read against the server rule behind its assertion: a rule with more parts than the
+  message names is the finding; a message whose one cause IS the whole rule passes, and the reviewer says so per
+  message. A message that names several causes is not printed; it is read by hand when the diff changes the rule
+  behind it. *Why: d2144bd's hrpd-00 asserted that `fulfilment-options` returns an `in_room` block with "the hotel has
+  no in_room block: in_room_dining is off for it", but core serves that block only when `service_model` is
+  `micro_kitchen` AND the venue is a hotel (`establishment_type`) OR has the `in_room_dining` flag on
+  (`routes/micro_kitchen.py` `get_fulfilment_options` and `routes/in_room.py` `in_room_venue`, core dbaf964c). Once
+  e384b70 moved the canary to its own "Canary Hotel (dev)", a wrong venue type or service model would have been
+  reported as a flag gap (reviewer P3); 3abd65f names the hotel type and service model too. Dry-run in the
+  2026-12-19.2 gate commit message.*
 
 ## F. Firmware (qrate-table-device)
 
@@ -2715,6 +2784,78 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   yesterday, so an unpinned `toHaveText('Monday, 12:30 pm')` printed nothing (reviewer P3); in the same round A15's
   quiet exemption accepted any ONE of the status codes the rule lists (reviewer P3). Dry-run in the 2026-12-18.6
   gate commit message.*
+  **A name pattern in a trigger that reads prose is word-anchored and stays quiet on a decoy** (2026-12-19, Avi YES
+  2026-12-18; `checklist-trigger-false-positive`, recurring; the deferred D30 P3 of the 2026-12-18.1 round). When a new
+  or changed trigger reads prose (a commit message, a brief, a doc, a comment or spec header) and decides by whether a
+  NAME occurs in it (an entry point, surface, app, venue or step word), each single-word name alternative in its
+  regex is anchored at its start: `\b`; `(?-i:(?<![a-z])|(?=[A-Z]))` (no lowercase letter before it, or it starts a
+  camelCase hump) where code names such as `KarSommelier` or `diner_cocktail_…` must still match; `(?<![\w-])` where the
+  name also occurs inside a hyphenated repo or file name. The builder also runs the trigger on a DECOY, an input that holds the common words and
+  names that embed each alternative and none of the names themselves: "message" for `sage`, "dev pipeline" and "dev
+  CodePipeline run", the repo names `qrate-online-webapp`, `qrate-drinks-webapp` and `qrate-wine-webapp`, "dishes /
+  drinks / options". The decoy must stay quiet, and the commit message records it per trigger on a line that starts
+  `decoy: <input> -> <result>`. An unanchored name the trigger prints, a missing decoy line or a decoy that hits ⇒
+  **P3**; **P2** when the rule the trigger serves is a P1 rule, as D30 is, since a name the decoy satisfies lets a
+  missing entry point pass. **Trigger** (python; for each changed rule or bold sub-paragraph whose backticked trigger
+  reads prose (it names a commit message, a brief, `docs/`, a `.md` file, comments, headers or `expect(` messages), it prints each top-level single-word alternative of its regex literals that has no anchor; it skips
+  literals that match diff lines, which start `^[+-]` or `^\+`, and path literals, which end in `$` or name a `.py`,
+  `.ts`, `.md` or `.json` file):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True,errors='replace').stdout`
+  `L=g('show',f'{h}:.claude/review/checklist.md').split('\n'); ch=set(); n=0`
+  `for l in g('diff','-U0',f'{b}..{h}','--','.claude/review/checklist.md').split('\n'):`
+  `  m=re.match(r'@@ -\S+ \+(\d+)(?:,(\d+))?',l)`
+  `  if m: n=int(m[1]); ch.add(n if m[2]!='0' else n+1); continue`
+  `  if l.startswith('+') and not l.startswith('+++'): ch.add(n); n+=1`
+  `U=[];rid=None`
+  `for i,l in enumerate(L,1):`
+  `  m=re.match(r'^- \*\*([A-G][0-9]+[a-z]?) ',l)`
+  `  if m: rid=m[1]; U.append([rid,i,[]])`
+  `  elif re.match(r'^(#|- )',l): rid=None`
+  `  elif rid and re.match(r'^  \*\*(?!Trigger)[A-Z][a-z]',l): U.append([rid,i,[]])`
+  `  if rid and U: U[-1][2].append(l)`
+  `P=r"git log[^`]*%B|sys\.argv\[3\]|<brief|brief.?file|docs/|\.md\b|comment|header|expect"`
+  `for r,a,ls in U:`
+  `  if not ch & set(range(a,a+len(ls))): continue`
+  `  t='\n'.join(ls); k=re.search(r'\*\*Trigger',t)`
+  `  if not k: continue`
+  `  code=' '.join(re.findall(r'`([^`]+)`',t[k.start():]))`
+  `  if not re.search(P,code): continue`
+  `  for lit in re.findall(r"""r'((?:[^'\\]|\\.)*)'|-[a-zA-Z]*E[a-zA-Z]* +'([^']*)'|-[a-zA-Z]*E[a-zA-Z]* +"([^"]*)\"""",code):`
+  `    lit=next(x for x in lit if x)`
+  `    if re.match(r'\^(\[\+-\]|\\\+|-|\[-\+\])',lit) or re.search(r'\$$|\\\.(py|tsx?|md|json)',lit): continue`
+  `    def alts(x):`
+  `      out,d,cur,i=[],0,'',0`
+  `      while i<len(x):`
+  `        c=x[i]`
+  `        if c=='\\': cur+=x[i:i+2]; i+=2; continue`
+  `        d+=(c=='(')-(c==')')`
+  `        if c=='|' and d==0: out.append(cur); cur=''`
+  `        else: cur+=c`
+  `        i+=1`
+  `      return out+[cur]`
+  `    def scan(x):`
+  `      for a in alts(x):`
+  `        a=re.sub(r'^\(\?[a-zA-Z-]*:|^\(\?[a-z]+\)','(',a)`
+  `        if a.startswith('(') and not a.startswith('(?<'):`
+  `          j,d=0,0`
+  `          for j,c in enumerate(a):`
+  `            d+=(c=='(')-(c==')')`
+  `            if d==0: break`
+  `          if a[j+1:] in ('','?'): scan(a[1:j])`
+  `          continue`
+  `        if re.fullmatch(r'[a-z][a-z0-9]{2,}(?:(?: \?|\.\?)[a-z0-9]+)*',a): print(f'{r}: unanchored name "{a}" in {lit[:70]}')`
+  `    scan(lit)`
+  `EOF`
+  — each printed name is anchored, or the reviewer is told why embedding cannot matter there; then
+  `git log --format=%B <base>..HEAD | grep -cE '^ *decoy: .+ -> '`
+  — 0 is the finding when a changed rule's trigger reads prose. *Why: 2026-12-18.1's D30 decided that a comparison
+  paragraph names an entry point with `\bonline` and `drinks`, so a paragraph that only mentions `qrate-online-webapp`
+  or `qrate-drinks-webapp`, or says "dishes / drinks / options newly hidden" (the wording D30 asks for), counted as
+  naming those entry points; its real-menu test `(?-i:dev [A-Z][a-z])` took "dev CodePipeline" for a dev restaurant
+  (reviewer P3, deferred). 2026-12-19.2 anchors every D30 name, ties the drinks and online names to their app words
+  and stops the real-menu test accepting a pipeline. Dry-run in the 2026-12-19.2 gate commit message.*
 - **G17 A gate-sync commit carries ONLY gate files** (2026-12-03, Avi; `gate-pycache-committed`,
   `gate-pycache-not-ignored`). Applies to any diff that changes `GATE_VERSION` or is a gate sync, in the
   origin repo and in every repo the sync reaches. Allowed paths are exactly the files `sync_gate.py`
