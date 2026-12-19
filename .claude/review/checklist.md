@@ -2278,6 +2278,30 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   misses the other spellings: no `origin/main` evidence ⇒ **P2**. *Why: the first 2026-12-13.6 C19 counted
   only a literal `'*'` and so hit the waiter's fixed code, which uses `ALL_TOPICS`; the first C20 missed all
   three table-default forms on owner, patron and waiter `origin/main` (reviewer P2 ×2).*
+  **A trigger that picks out ids by a pattern ships with an id-format census** (2026-12-18, Avi;
+  `checklist-trigger-narrower-than-rule`, recurring; reviewer PROMOTE of the 2026-12-14.1 round). When a new or
+  changed trigger selects ids by a pattern — canary step ids (`{ id: '<prefix>-NN-…'`, `test('<prefix>-NN`),
+  canary names, schedule keys, testids, table numbers, deploy or stack ids, migration or route names — the builder
+  runs, on `origin/<default>` of each repo the rule targets, a LOOSE `grep -c` that counts every id of that kind
+  whatever its format (for step ids: `grep -cE "\{ *id: *'[^']+'" src/config.ts`) and the trigger's OWN pattern
+  as a `grep -c` on the same input, and records both in the commit message, written
+  `id census: loose <N> / trigger <M> on <repo> <sha>` (one line per repo and input; `loose count <N> = trigger
+  count <M>` also counts). When the counts differ, the message lists the ids the trigger drops (`diff` of the two
+  sorted `grep -o` lists) and either widens the pattern until they match or says, per dropped format, why the rule
+  need not reach it. A trigger written from the ids in front of its author silently skips the formats the author
+  never saw, and the rule then reports "clean" for exactly those ids. No census for such a trigger, or counts that
+  differ with no list or reason ⇒ **P2**. **Trigger:**
+  `git diff <base>..HEAD -- .claude/review/checklist.md | grep -cE "^\+.*(\[0-9\]\{[0-9,]+\}|-NN|id: \*)"`
+  — non-zero, then
+  `git log --format=%B <base>..HEAD | tr '\n' ' ' | tr -s ' ' | grep -oiE 'loose( count)?:? *[0-9]+ *(/|=|,|vs\.?) *trigger( count)?:? *[0-9]+' | wc -l`
+  — 0 is the finding. The first count also fires on a rule that only quotes an id pattern in prose, or on a
+  fixed-width pattern that is not an id (a `[0-9]{4}` year); read those and pass them. *Why: the 2026-12-14.1 E21
+  loop, as first written, pulled step ids with the manifest pattern `'[a-z0-9_]+-[0-9]{2}-[a-z0-9-]+'`. On canary
+  `origin/main` (8f12f12c) that pattern counts 1927 of the 1951 manifest ids: letter-suffixed `mkor-02b`,
+  `ns-09a/b/c` and the hyphenated prefixes `sp-3ov-*`, `sp-aa-*`, `sp-ov-*`, `sp-tp-*` (24 ids) never print, so a
+  diff touching them always passed E21 (reviewer P3, `checklist-trigger-narrower-than-rule`, recurring). Round 2
+  widened the pattern and recorded "loose count 1720 = trigger count 1720" (canary 482865ae); the same pattern
+  counts 1951 / 1951 on 8f12f12c. The reviewer of that sync asked for the census on every such trigger.*
   **A trigger that asks whether an object exists is dry-run in a FRESH clone of origin** (2026-12-17, Avi;
   `g16-dry-run-workspace-only-objects`; from the 2026-12-13.3 round 2). When a new or changed trigger relies on
   `git cat-file`, `merge-base`, `--is-ancestor`, `--contains`, `rev-parse --verify` or on whether a sha exists,
