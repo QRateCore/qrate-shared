@@ -605,6 +605,7 @@ function DietaryMultiSelect({
   onToggleNa,
   onAcceptAi,
   onCreate,
+  notSet = false,
 }: {
   label: string;
   options: readonly string[];
@@ -627,6 +628,11 @@ function DietaryMultiSelect({
   /** v5.1: create a new label of this kind from the trailing dashed pill and
    *  switch it on for this item. Absent = no create pill. */
   onCreate?: (name: string) => Promise<void>;
+  /** Allergens only (Avi 2026-12-18): the item has NO allergen list yet —
+   *  "not set", which guests' allergy filters hide. Different from the
+   *  owner's N/A ("no allergens", an empty list): N/A is never shown active
+   *  while not set, and the heading says so. */
+  notSet?: boolean;
 }) {
   const [busyTag, setBusyTag] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
@@ -667,7 +673,7 @@ function DietaryMultiSelect({
   // N/A is "active" only when the section is reviewed AND no tag is
   // selected — i.e. the owner explicitly confirmed nothing applies.
   // Mixing N/A active with selected tag chips would read as contradictory.
-  const naActive = reviewed && selectedSet.size === 0;
+  const naActive = !notSet && reviewed && selectedSet.size === 0;
 
   // Amber tint = "AI suggested, not yet reviewed". Disappears the
   // moment the owner takes any action (toggle a chip or click N/A).
@@ -714,6 +720,22 @@ function DietaryMultiSelect({
               }}
             >
               AI suggested
+            </span>
+          )}
+          {notSet && (
+            <span
+              data-testid={`dietary-not-set-${type}`}
+              title="Guests who filter for an allergy or a diet like Vegan don't see this item until you pick its allergens or N/A (no allergens)."
+              style={{
+                marginLeft: 8,
+                fontSize: 10,
+                fontWeight: 700,
+                color: 'var(--bad, #9E1B15)',
+                textTransform: 'uppercase',
+                letterSpacing: '0.06em',
+              }}
+            >
+              Not set · hidden from allergy filters
             </span>
           )}
         </label>
@@ -1291,6 +1313,19 @@ export default function EditModal({ item, restaurantId, menus, allItems, ownerFo
     setDietarySet(new Set(Array.isArray(item.food_tags?.dietary) ? item.food_tags!.dietary : []));
   }, [item.id, item.food_tags?.allergens, item.food_tags?.dietary]);
 
+  // "Not set" vs "no allergens" (Avi 2026-12-18). An item with NO allergen
+  // list is hidden from guests who filter for an allergy (or a diet that
+  // implies one); an empty list is the owner's N/A. New items start not set.
+  // `allergensTouched`: the owner picked a chip or N/A here, so the list
+  // exists now even if the host never patches `item` back. `allergenNaDraft`:
+  // N/A picked on a NEW item — flushed as [] on create.
+  const [allergensTouched, setAllergensTouched] = useState(false);
+  const [allergenNaDraft, setAllergenNaDraft] = useState(false);
+  useEffect(() => { setAllergensTouched(false); setAllergenNaDraft(false); }, [item.id]);
+  const allergensNotSet = isNewItem
+    ? !allergenNaDraft && allergenSet.size === 0
+    : !allergensTouched && !Array.isArray(item.food_tags?.allergens);
+
   // Per-item review state mirror — drives the yellow "AI suggested" tint
   // on the allergens / dietary sections. The threshold lives in
   // utils/foodTagsReview.ts so the modal nudge and the
@@ -1318,7 +1353,7 @@ export default function EditModal({ item, restaurantId, menus, allItems, ownerFo
     const stateKey = tagType === 'allergen' ? 'allergens_state' : 'dietary_state';
     const arrKey = tagType === 'allergen' ? 'allergens' : 'dietary';
     const nextArr = Array.from(next).sort();
-    if (tagType === 'allergen') setAllergensReviewed(true);
+    if (tagType === 'allergen') { setAllergensReviewed(true); setAllergensTouched(true); }
     else setDietaryReviewed(true);
     onItemUpdate?.({
       id: item.id,
@@ -1331,7 +1366,7 @@ export default function EditModal({ item, restaurantId, menus, allItems, ownerFo
       console.error('dietary toggle failed', err);
       setSet(currentSet);
       const stillReviewed = tagType === 'allergen' ? isAllergensReviewed(item) : isDietaryReviewed(item);
-      if (tagType === 'allergen') setAllergensReviewed(stillReviewed);
+      if (tagType === 'allergen') { setAllergensReviewed(stillReviewed); setAllergensTouched(false); }
       else setDietaryReviewed(stillReviewed);
     }
   }, [dietaryTagService, restaurantId, item, isNewItem, allergenSet, dietarySet, onItemUpdate]);
@@ -1349,7 +1384,7 @@ export default function EditModal({ item, restaurantId, menus, allItems, ownerFo
     const stateKey = type === 'allergens' ? 'allergens_state' : 'dietary_state';
     const arrKey = type === 'allergens' ? 'allergens' : 'dietary';
     setSet(new Set());
-    if (type === 'allergens') setAllergensReviewed(true);
+    if (type === 'allergens') { setAllergensReviewed(true); setAllergensTouched(true); }
     else setDietaryReviewed(true);
     onItemUpdate?.({
       id: item.id,
@@ -1362,7 +1397,7 @@ export default function EditModal({ item, restaurantId, menus, allItems, ownerFo
       console.error('N/A click failed', err);
       setSet(prevSet);
       const stillReviewed = type === 'allergens' ? isAllergensReviewed(item) : isDietaryReviewed(item);
-      if (type === 'allergens') setAllergensReviewed(stillReviewed);
+      if (type === 'allergens') { setAllergensReviewed(stillReviewed); setAllergensTouched(false); }
       else setDietaryReviewed(stillReviewed);
     }
   }, [dietaryTagService, restaurantId, item, isNewItem, allergenSet, dietarySet, onItemUpdate]);
@@ -2369,6 +2404,9 @@ export default function EditModal({ item, restaurantId, menus, allItems, ownerFo
         if (dietaryTagService && restaurantId && created.id) {
           const update: { allergens?: string[]; dietary?: string[] } = {};
           if (allergenSet.size > 0) update.allergens = Array.from(allergenSet).sort();
+          // N/A picked on the new item = the owner's "no allergens" ([]);
+          // nothing picked leaves it "not set" (core's default for a new item).
+          else if (allergenNaDraft) update.allergens = [];
           if (dietarySet.size > 0) update.dietary = Array.from(dietarySet).sort();
           if (Object.keys(update).length > 0) {
             try { await dietaryTagService.setItemTags(restaurantId, created.id, update); }
@@ -4114,17 +4152,22 @@ export default function EditModal({ item, restaurantId, menus, allItems, ownerFo
             labels={allergenLabelsMerged}
             type="allergen"
             selectedSet={allergenSet}
-            onToggle={(name) => isNewItem
-              ? setAllergenSet((prev) => {
-                  const next = new Set(prev);
-                  if (next.has(name)) next.delete(name); else next.add(name);
-                  return next;
-                })
-              : void handleDietaryToggle(name, 'allergen')}
+            onToggle={(name) => {
+              if (!isNewItem) { void handleDietaryToggle(name, 'allergen'); return; }
+              setAllergenNaDraft(false);
+              setAllergenSet((prev) => {
+                const next = new Set(prev);
+                if (next.has(name)) next.delete(name); else next.add(name);
+                return next;
+              });
+            }}
             reviewed={isNewItem ? true : allergensReviewed}
-            onToggleNa={() => isNewItem
-              ? setAllergenSet(new Set())
-              : void handleClickNa('allergens')}
+            notSet={allergensNotSet}
+            onToggleNa={() => {
+              if (!isNewItem) { void handleClickNa('allergens'); return; }
+              setAllergenSet(new Set());
+              setAllergenNaDraft(true);
+            }}
             onAcceptAi={isNewItem ? undefined : () => void handleAcceptAi('allergens')}
             onCreate={createAndApply('allergen')}
           />

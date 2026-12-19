@@ -1627,6 +1627,99 @@ describe('EditModal — deferred dietary/allergen tags for new dish items', () =
 });
 
 
+// Avi 2026-12-18 — "not set" (no allergen list: guests' allergy filters hide the
+// item) vs N/A ("no allergens", an empty list). New items start not set.
+describe('EditModal — allergens not set vs N/A (no allergens)', () => {
+  const naPressed = () => screen.getByTestId('dietary-pill-allergen-na').getAttribute('aria-pressed');
+
+  it('an item with no allergen list says "Not set" and N/A is NOT active', () => {
+    renderDietary({
+      item: makeDishItem({ id: 'not-set', food_tags: { dietary: [] } as MenuItemDisplay['food_tags'] }),
+      dietaryTagService: makeDietaryTagService(),
+    });
+    expect(screen.getByTestId('dietary-not-set-allergen')).toHaveTextContent(/not set/i);
+    expect(naPressed()).toBe('false');
+  });
+
+  it('an empty list (owner said no allergens) shows N/A active and no "Not set"', () => {
+    renderDietary({
+      item: makeDishItem({ id: 'none', food_tags: { allergens: [] } as MenuItemDisplay['food_tags'] }),
+      dietaryTagService: makeDietaryTagService(),
+    });
+    expect(screen.queryByTestId('dietary-not-set-allergen')).toBeNull();
+    expect(naPressed()).toBe('true');
+  });
+
+  it('clicking N/A on a not-set item saves [] and clears "Not set"', async () => {
+    const dietary = makeDietaryTagService();
+    renderDietary({
+      item: makeDishItem({ id: 'not-set-2', food_tags: {} as MenuItemDisplay['food_tags'] }),
+      dietaryTagService: dietary,
+    });
+    fireEvent.click(screen.getByTestId('dietary-pill-allergen-na'));
+    await waitFor(() => expect(dietary.setItemTags).toHaveBeenCalledWith('rest-1', 'not-set-2', { allergens: [] }));
+    expect(screen.queryByTestId('dietary-not-set-allergen')).toBeNull();
+    expect(naPressed()).toBe('true');
+  });
+
+  it('a failed N/A save puts "Not set" back', async () => {
+    const dietary = makeDietaryTagService({ setItemTags: vi.fn().mockRejectedValue(new Error('boom')) });
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    renderDietary({
+      item: makeDishItem({ id: 'not-set-3', food_tags: {} as MenuItemDisplay['food_tags'] }),
+      dietaryTagService: dietary,
+    });
+    fireEvent.click(screen.getByTestId('dietary-pill-allergen-na'));
+    await waitFor(() => expect(screen.getByTestId('dietary-not-set-allergen')).toBeInTheDocument());
+  });
+
+  describe('new item', () => {
+    const draft = (): MenuItemDisplay =>
+      makeDishItem({ id: '__draft__', name: '', description: '', category: 'Uncategorized', food_tags: {} as MenuItemDisplay['food_tags'] });
+    const saveNew = (id: string) => vi.fn(async (data: { name: string; description: string; category: string; food_tags: Record<string, unknown>; item_type: 'dish' | 'addon'; price?: number | null }) => ({
+      ...makeDishItem(), id, name: data.name, description: data.description, category: data.category, food_tags: data.food_tags,
+    }) as MenuItemDisplay);
+    async function fillAndSave() {
+      const user = userEvent.setup();
+      fireEvent.click(screen.getByTestId('tab-food_tags'));
+      typeInto(screen.getByTestId('edit-name-input'), 'Lamb shank');
+      typeInto(screen.getByTestId('edit-description-input'), 'Slow braised');
+      await user.click(screen.getByTestId('edit-save-btn'));
+    }
+
+    it('starts "Not set"; saving without picking anything sends no allergens (stays not set)', async () => {
+      const dietary = makeDietaryTagService();
+      const onSaveNewItem = saveNew('real-1');
+      renderDietary({ item: draft(), isNewItem: true, onSaveNewItem, dietaryTagService: dietary });
+      expect(screen.getByTestId('dietary-not-set-allergen')).toBeInTheDocument();
+      expect(naPressed()).toBe('false');
+      await fillAndSave();
+      await waitFor(() => expect(onSaveNewItem).toHaveBeenCalledTimes(1));
+      expect(dietary.setItemTags).not.toHaveBeenCalled();
+    });
+
+    it('N/A on the new item is flushed as allergens [] (no allergens)', async () => {
+      const dietary = makeDietaryTagService();
+      renderDietary({ item: draft(), isNewItem: true, onSaveNewItem: saveNew('real-2'), dietaryTagService: dietary });
+      fireEvent.click(screen.getByTestId('dietary-pill-allergen-na'));
+      expect(naPressed()).toBe('true');
+      expect(screen.queryByTestId('dietary-not-set-allergen')).toBeNull();
+      await fillAndSave();
+      await waitFor(() => expect(dietary.setItemTags).toHaveBeenCalledWith('rest-1', 'real-2', { allergens: [] }));
+    });
+
+    it('picking an allergen after N/A sends that allergen, not []', async () => {
+      const dietary = makeDietaryTagService();
+      renderDietary({ item: draft(), isNewItem: true, onSaveNewItem: saveNew('real-3'), dietaryTagService: dietary });
+      fireEvent.click(screen.getByTestId('dietary-pill-allergen-na'));
+      fireEvent.click(screen.getByTestId('dietary-pill-allergen-dairy'));
+      expect(naPressed()).toBe('false');
+      await fillAndSave();
+      await waitFor(() => expect(dietary.setItemTags).toHaveBeenCalledWith('rest-1', 'real-3', { allergens: ['dairy'] }));
+    });
+  });
+});
+
 // ── Clone flow (Clone button + cloneMode + Save Copy rename gate) ────────
 
 describe('EditModal — Clone flow', () => {
