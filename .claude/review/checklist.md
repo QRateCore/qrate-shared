@@ -429,6 +429,75 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   DISABLED schedule row; cfd4864 rewrote five spec headers' "on demand only (no schedule row)" and missed
   `kar-alcohol-diet-exempt-pipeline.spec.ts:38`, where the phrase wraps onto line 39. Dry-run in the 2026-12-17.4
   gate commit message.*
+- **A14 A diff that deletes a component's last caller also deletes the helpers only that component used**
+  (2026-12-18, Avi YES 2026-12-18; `dead-code`, recurring; from qrate-owner-webapp b3454e89, fixed in 5e6d1383). When the
+  diff deletes a file (a component, page, hook or service), every local export that file imported and that has no
+  other non-test caller left at HEAD is deleted in the same change, or re-homed with a named new caller. Its
+  tests go too: a helper kept alive only by its own unit test is still dead. Read transitively: a helper whose only
+  caller is another orphaned helper is orphaned as well (`getCommissionCsv` below, called only by
+  `downloadCommissionCsv`). A helper left with no caller ⇒ **P3** (**P2** when it calls a write endpoint or a
+  money / safety path, so a later change can wire it up unreviewed). **Trigger** (python; TypeScript files, local
+  imports only — `./` and `@/`; for a deleted Python or Swift file, read its imports by hand):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True,errors='replace').stdout`
+  `for f in g('diff','--diff-filter=D','--name-only',f'{b}..{h}','--','*.ts','*.tsx').split():`
+  `  if re.search(r'\.(test|spec)\.|__tests__|(^|/)e2e/',f): continue`
+  `  for names,mod in re.findall(r"import\s*(?:type\s*)?\{([^}]*)\}\s*from\s*['\"]([^'\"]+)['\"]",g('show',f'{b}:{f}')):`
+  `    if not mod.startswith(('.','@/')): continue`
+  `    for n in names.split(','):`
+  `      n=n.replace('type ','').split(' as ')[0].strip()`
+  `      if n and len(g('grep','-nw',n,h,'--','*.ts','*.tsx',':!*.test.*',':!*__tests__*',':!*.spec.*',':!e2e/*').splitlines())==1:`
+  `        print(f,'->',n,'has no caller left (non-test) at',h[:10])`
+  `EOF`
+  — each printed name is the finding unless the diff names its new caller. It counts a name's occurrences as a whole
+  word in non-test `.ts` / `.tsx` at HEAD; exactly one (the definition) means nothing calls it. *Why: b3454e89 removed
+  the Book-keeping QRate fees tab (`QrateFeesTab.tsx`) and left `downloadCommissionCsv` and the
+  `getCommissionCsv` it wraps in `owner-commission-service.ts` with no non-test caller (reviewer P3, 2026-12-13,
+  deferred to Avi); 5e6d1383 deleted them with their test. Dry-run in the 2026-12-18.4 gate commit message.*
+- **A15 A payment or POS call retried with the same idempotency key treats every ambiguous answer as outcome-unknown,
+  never as a decline** (2026-12-18, Avi YES 2026-12-18; `retry-outcome-unknown-not-tracked`, recurring; from the
+  reviewer-blocked draft of qrate-core c4d1c215, which shipped the fix). A9's money-path twin. When a charge, refund,
+  void, POS order create or ticket call carries an idempotency key and may be retried, only a REAL refusal (402, or
+  a 4xx whose code names the card / account: `card_declined`, `insufficient_funds`, …) may run the decline path —
+  cancel the order, delete the POS order or saved card, tell the guest "you were not charged". 408, 409, 425, 429,
+  401, 403, a 5xx, a timeout and a network error are **outcome unknown**: keep the order, retry with the SAME key
+  (capped), and on the cap alert a person that the card MAY be charged. Cleanup runs only after a real refusal. A
+  `status >= 500` / `status < 500` split that sends everything below 500 to the decline path ⇒ **P1** (a 409/429 on
+  a same-key retry can follow a charge that landed: the guest is told they were not charged and the POS order is
+  deleted). **Trigger** (python; any language):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True,errors='replace').stdout`
+  `ex=['--','.',':!*test*',':!*__tests__*',':!*.spec.*',':!e2e/*']`
+  `for f in g('diff','--name-only','--diff-filter=AM',f'{b}..{h}',*ex).split():`
+  `  added=set(); n=0`
+  `  for l in g('diff','-U0',f'{b}..{h}','--',f).splitlines():`
+  `    m=re.match(r'@@ -\S+ \+(\d+)',l)`
+  `    if m: n=int(m[1]); continue`
+  `    if l.startswith('+') and not l.startswith('+++'): added.add(n); n+=1`
+  `  L=g('show',f'{h}:{f}').split('\n')`
+  `  for i,t in enumerate(L,1):`
+  `    if i not in added: continue`
+  `    if not re.search(r"status(_code|Code)?\)?\s*(>=|<)\s*500|status(_code|Code)?\)?\s*(>=|<)\s*400|\b400\s*<=\s*\w+\s*<\s*500|//\s*100\s*===?\s*4",t): continue`
+  `    before='\n'.join(L[max(0,i-16):i]); near='\n'.join(L[max(0,i-4):i+6])`
+  `    if not re.search(r'idempoten',before,re.I): continue`
+  `    if re.search(r'is_\w*(refusal|decline)|isCard(Refusal|Decline)',near,re.I): continue`
+  `    src='\n'.join(L); codes=set(re.findall(r'\b[1-5][0-9][0-9]\b',near))`
+  `    for c in set(re.findall(r'\b[A-Z][A-Z0-9_]{2,}\b',near)):`
+  `      d=re.search(r'^\s*'+c+r'\s*[:=][^\n]*',src,re.M); codes|=set(re.findall(r'\b[1-5][0-9][0-9]\b',d[0])) if d else set()`
+  `    if {'401','403','408','409','425','429'}<=codes: continue`
+  `    print(f'{f}:{i}: status split after a same-key (idempotent) call neither calls a refusal classifier nor names all of 401/403/408/409/425/429: {t.strip()[:90]}')`
+  `EOF`
+  — each printed line is the finding. It reads every status split the diff adds at 400/500 with an idempotency key
+  in the 16 lines above, and stays quiet only when the lines around it call a refusal classifier
+  (`is_card_refusal`, `isCardDecline`) or name EVERY one of 401, 403, 408, 409, 425 and 429 (directly or through an
+  UPPER_CASE constant defined in the file, e.g. `CREATE_NOT_MADE`); naming one or two of them is not enough
+  (2026-12-18.4 round 2: a retry of only 5xx + 429 was silenced). A split written another way (`Math.floor(status / 100) === 4`, a status
+  set) is read by hand. *Why: c4d1c215's blocked draft sent any `< 500` from the saved-card pay at release to
+  `_decline` (Clover order deleted, order cancelled, guest told not charged, card deleted); the reviewer reproduced
+  429 / 409 / 401 on real Postgres (P1, 2026-12-18). c4d1c215 shipped `is_card_refusal` (402 or a card-decline code)
+  and retries everything else under the same key, capped. Dry-run in the 2026-12-18.4 gate commit message.*
 
 ## B. qrate-core — backend / schema / infra
 
@@ -753,6 +822,67 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   previous secret back (`_restore_secret`), but a failed COMMIT at the end of the `with` skips that, so the secret
   can hold a new bank account while the row, masks and audit say the old one. Dry-run in the 2026-12-17.3 gate
   commit message.*
+- **B23 A batch job that selects with `LIMIT n` moves a failing row behind the others and caps its retries**
+  (2026-12-18, Avi YES 2026-12-18; `sweep-head-of-line-starvation`, recurring; from qrate-core c4d1c215, fixed in
+  9aed6ff1). A sweep, release, re-alert or retry job that reads `ORDER BY <key> LIMIT n` serves the same n rows
+  every run unless each one it could not finish changes its sort key. So on EVERY failure path — an exception
+  before the attempt counter moves, a `continue`, an early `return 'retry'`, a context / credentials load that
+  raises — the row (a) gets its sort key bumped (`updated_at = NOW()`, `next_attempt_at = NOW() + backoff`) and (b)
+  is counted against a cap that ends in a terminal state a person sees (failed + alert). The diff names, for each
+  such query, its ORDER BY and the counter. n permanently failing rows that block every other row ⇒ **P2**
+  (**P1** when the starved rows are money or order releases). **Trigger** (bash; SQL `LIMIT` in any form —
+  `LIMIT 10`, `%s`, `%(name)s`, `$1`, `:n`, `{CONST}` — and ORM `.limit(`):
+  `git diff -U0 <base>..HEAD -- . ':!*test*' ':!*__tests__*' ':!*.spec.*' ':!e2e/*' ':!*.md' | awk '/^\+\+\+ /{f=substr($0,7)} /^@@/{split($3,a,","); n=substr(a[1],2)+0; next} /^\+/{ if (($0 ~ /[Ll][Ii][Mm][Ii][Tt][ \t]+([0-9]+|%s|%\(|\$[0-9]+|:[a-z_]+|\?|\{)/ || $0 ~ /\.limit\(/) && $0 !~ /^\+[ \t]*(#|\/\/|\*)/) print f":"n": "$0; n++ }'`
+  — it lists every `LIMIT` line the diff adds, with file:line. Each listed query whose job can leave a failed row
+  with its sort key unchanged or uncounted is the finding; read every failure path of the loop that consumes it.
+  *Why: c4d1c215's `_due` (`online_ordering/deferred.py:231`, `ORDER BY c.updated_at LIMIT %s`) fed release_one;
+  `load_context` raising before the attempts cap left those rows retrying forever and starved every other
+  restaurant's releases (reviewer P2, 2026-12-18). 9aed6ff1 counts the run in `release_context_attempts` and moves
+  the row behind. The same review of 9aed6ff1 found `realert_failed` (`LIMIT 10` by `updated_at`, added in
+  c4d1c215) not moving an un-alerted row back (P3). Dry-run in the 2026-12-18.4 gate commit message.*
+- **B24 A CHECK-constrained literal or a new state-machine module is tested against a real database, not only
+  mocks** (2026-12-18, Avi YES 2026-12-18; `missing-real-db-test`, recurring; from the reviewer-blocked draft of
+  qrate-core c4d1c215, which shipped the fix). A mock of `get_db_cursor` accepts any SQL, so a literal the column's
+  `CHECK (… IN (…))` refuses, or a compare-and-set transition that matches no row, passes every unit test and fails
+  only on a live write. So: (a) every literal the diff writes into a CHECK-constrained column is in that CHECK's
+  list in `SCHEMA_SQL` / `E2E_SEED_SQL` at HEAD (widening the list follows B3 and the "Widening a CHECK" trap); and
+  (b) a diff that adds such writes, or a new state-machine module (status / state moved by compare-and-set
+  `UPDATE … WHERE state = %s`), carries a real-Postgres test of those writes and transitions, wired into a
+  `*_DB_REQUIRED` CI step (B11, B17). A literal outside its CHECK ⇒ **P1**; no real-DB test for the writes or the
+  transitions ⇒ **P2**. **Trigger** (python; qrate-core; `UPDATE … SET col = 'literal'` only — parameterised
+  writes, INSERT literals and kwargs helpers such as `_set(id, status='failed')` are read by hand):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True,errors='replace').stdout`
+  `sc=g('show',f'{h}:backend/lambdas/database-init/src/handler.py'); chk={}`
+  `heads=[(m.start(),m[1].lower()) for m in re.finditer(r"(?:CREATE TABLE(?: IF NOT EXISTS)?|ALTER TABLE(?: IF EXISTS)?(?: ONLY)?)\s+(\w+)",sc)]`
+  `for m in re.finditer(r"CHECK\s*\(\s*(?:\(?\w+\)? IS NULL OR\s+)?\(?(\w+)\)?(?:::text)?\s+IN\s*\(([^)]*)\)",sc,re.S):`
+  `  t=[n for p,n in heads if p<m.start()]`
+  `  if t: chk.setdefault((t[-1],m[1]),set()).update(re.findall(r"'([^']*)'",m[2]))`
+  `ws=set()`
+  `for f in g('diff','--name-only','--diff-filter=AM',f'{b}..{h}','--','backend/*.py',':!*tests/*',':!*/database-init/*').split():`
+  `  add=set(); n=0`
+  `  for l in g('diff','-U0',f'{b}..{h}','--',f).splitlines():`
+  `    m=re.match(r'@@ -\S+ \+(\d+)',l)`
+  `    if m: n=int(m[1]); continue`
+  `    if l.startswith('+') and not l.startswith('+++'): add.add(n); n+=1`
+  `  src=g('show',f'{h}:{f}')`
+  `  for m in re.finditer(r"UPDATE\s+(\w+)(?:\s+\w+)?\s+SET\s+(.*?)(?=\bWHERE\b|\bRETURNING\b|\"\"\"|'''|;)",src,re.S):`
+  `    a=src[:m.start()].count('\n')+1; z=a+m[0].count('\n')`
+  `    if not add & set(range(a,z+1)): continue`
+  `    for col,lit in re.findall(r"\b(\w+)\s*=\s*'([A-Za-z0-9_]+)'",m[2]):`
+  `      if (m[1].lower(),col) in chk: ws.add((f,a,m[1].lower(),col,lit))`
+  `for f,a,t,col,lit in sorted(ws):`
+  `  if lit not in chk[(t,col)]: print(f'NOT-ALLOWED {f}:{a}: {t}.{col} = {lit!r} is outside its CHECK list')`
+  `dbt=[x for x in g('diff','--name-only','--diff-filter=AM',f'{b}..{h}','--','*test*.py').split() if re.search(r'_DB_REQUIRED|TEST_DATABASE_URL',g('show',f'{h}:{x}'))]`
+  `if ws and not dbt: print(f'NO-REAL-DB-TEST: the diff writes literals into CHECKed columns ({", ".join(sorted({t+"."+c for _,_,t,c,_ in ws}))}) and no added/edited test file reads TEST_DATABASE_URL / *_DB_REQUIRED')`
+  `EOF`
+  — each NOT-ALLOWED line is a P1 finding; NO-REAL-DB-TEST is the P2. A state-machine module with no literal
+  `UPDATE` is read by hand for (b). *Why: c4d1c215's blocked draft wrote `orders.cancel_reason = 'card_declined'`,
+  which `orders_cancel_reason_check` refuses, and tested the release only through mocks (reviewer P1 + P2,
+  2026-12-18). c4d1c215 moved the reason to `cancellation_reason_code` (no CHECK list) and added 7 real-Postgres
+  tests in `tests/test_owner_cancel_online_db.py`, run by the COMMISSION_DB_REQUIRED step. Dry-run in the
+  2026-12-18.4 gate commit message.*
 ## C. Webapps (owner / admin / patron / waiter / wine / landing)
 
 - **C1 Shared types from `@qrate/shared`**, never local `@/types` for shared models (owner).
@@ -1085,6 +1215,56 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   drive it. The same day patron a013f807 kept `m2-welcome-start` a real button whose keyboard / programmatic click
   (detail 0) still starts, and five E2E call sites press Enter on it. Dry-run in the 2026-12-18.3 gate commit message:
   on 839f092 the trigger also lists `KarHero.tsx`, whose slide dots (`m-hero-dot-<n>`) no E2E clicks.*
+- **C23 An E2E that asserts "today", "tomorrow" or another relative date fixes the clock** (2026-12-18, Avi YES
+  2026-12-18; `e2e-wall-clock-date-word`, recurring; from the reviewer-blocked draft of qrate-online-webapp 15da08b,
+  which shipped the fix; v7.spec.ts open). A date word computed from the real clock changes at midnight in the
+  app's time zone and near closing time, so the spec goes red at a predictable hour (the online v8 draft was red at
+  23:05 EST). Every E2E assertion on a date word ("today", "tomorrow", "tonight", "yesterday", a weekday) pins the
+  clock first (`page.clock.setFixedTime(...)` / `page.clock.install(...)`, `vi.setSystemTime`), or accepts every
+  word the clock can produce. Mocked API data does not pin the browser's clock. An unpinned date-word assertion ⇒
+  **P2** (flaky E2E); **P1** if it is red in the run the brief cites. **Trigger** (bash; Playwright specs):
+  `for f in $(git diff --name-only --diff-filter=AM <base>..HEAD -- '*.spec.ts'); do s=$(git show "HEAD:$f"); printf '%s' "$s" | grep -qE 'clock\.(setFixedTime|install|setSystemTime)|useFakeTimers|setSystemTime\(' && continue; printf '%s\n' "$s" | grep -nE "(toHaveText|toContainText|toMatch|getByText|toHaveValue|toBe|toEqual)\(.*\b([Tt]oday|[Tt]omorrow|[Tt]onight|[Yy]esterday|TODAY|TOMORROW)\b" | sed "s|^|$f:|"; done`
+  — each printed line is READ: a date word the app computes from the clock (a slot label, "Tomorrow, 12:30 pm" for
+  a fixture whose day comes from the browser clock) is the finding; fixed UI copy that merely contains the word
+  ("No pickup times left today") is not, and the reviewer says which it is per line (round 2: the first wording
+  made every printed line a finding). It reads the whole spec the diff touches; a spec that pins the clock anywhere
+  is skipped, so read a multi-test spec by hand for tests the pin does not cover. A date word held in a variable
+  first (`const short = 'Today, ' + label`) is read by hand. *Why: the v8 draft asserted "today at" on a slot picked
+  from the real clock; at 23:05 EST the fourth chip was tomorrow 12:00 am (reviewer P1, 2026-12-18). 15da08b pins
+  `page.clock.setFixedTime(new Date('2026-12-17T18:00:00Z'))`; `e2e/v7.spec.ts` (Today, <2nd slot>) still reads the
+  real clock (P3, deferred). Dry-run in the 2026-12-18.4 gate commit message.*
+- **C24 A whole-replace save is never built from a list that failed to load** (2026-12-18, Avi YES 2026-12-18;
+  `fail-open-default-on-read-error`, recurring; from the reviewer-blocked draft of qrate-owner-webapp 90453d51, which
+  shipped the fix). A save that PUTs a full list (the server replaces what it holds with the body) deletes every
+  entry missing from the body. If the body is computed from, or filtered by, a list whose read failed and fell back
+  to `[]` (or went stale), Save deletes real data. So a read that a whole-replace body depends on sets a failed
+  state on error, Save is blocked (disabled, or returns early with a message) until every such read has succeeded,
+  and a unit test makes that read fail and asserts no PUT is sent. A whole-replace body that can be built from a
+  failed or defaulted list ⇒ **P1** (data loss). **Trigger** (python; TypeScript):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True,errors='replace').stdout`
+  `code=['--','*.ts','*.tsx',':!*.test.*',':!*__tests__*',':!*.spec.*',':!e2e/*',':!*.d.ts']`
+  `add='\n'.join(l[1:] for l in g('diff',f'{b}..{h}',*code).splitlines() if l.startswith('+') and not l.startswith('+++'))`
+  `if not re.search(r"method:\s*['\"]PUT['\"]|\.(put|PUT)\(|\bput[A-Z]\w*\(|\breplace[A-Z]\w*\(",add): sys.exit()`
+  `for f in g('diff','--name-only',f'{b}..{h}',*code).split():`
+  `  src=g('show',f'{h}:{f}')`
+  `  Q=chr(96); fadd=re.sub(r"'[^'\n]*'|\"[^\"\n]*\"|"+Q+"[^"+Q+"]*"+Q,'',''.join(l[1:]+'\n' for l in g('diff',f'{b}..{h}','--',f).splitlines() if l.startswith('+') and not l.startswith('+++')))`
+  `  for m in re.finditer(r"catch\s*(\([^)]*\))?\s*\{(?P<b>[^{}]*)\}|\.catch\(\s*\([^)]*\)\s*=>\s*(?:\{(?P<e2>[^{}]*)\}|(?P<e>[^\n;]*))",src):`
+  `    blk=m.group('b') or m.group('e2') or m.group('e') or ''`
+  `    for st in re.findall(r"set([A-Z]\w*)\(\s*(?:\[\]|\(?(\w+)\)?\s*=>\s*\w+\s*\?\?\s*\[\])",blk):`
+  `      name=st[0][0].lower()+st[0][1:]`
+  `      if re.search(r"set\w*(Fail|Error|Err)\w*\(\s*(true|e|err|error)\b|\bthrow\b",blk): continue`
+  `      if re.search(rf"\b{name}\b",fadd):`
+  `        print(f'{f}:{src[:m.start()].count(chr(10))+1}: {name} falls back to [] on a failed read with no failed flag (the diff adds a whole-replace write: is its body built from this list?)')`
+  `EOF`
+  — it runs only when the diff adds a whole-replace call (`.PUT(`, `.put(`, `method: 'PUT'`, `putX(` / `replaceX(`)
+  and lists every state in a touched file that a `catch` resets to `[]` without setting a failed / error flag. Each
+  listed state that the PUT body is built from or filtered by is the finding; read the others and say why they do
+  not feed it. *Why: the owner Floor layout draft filtered the PUT's placements by the workspace tables list; a
+  failed `getTables` (`setTables(prev => prev ?? [])`) or a stale list made Save delete every (or every newer) table
+  placement (reviewer P1, 2026-12-15). 90453d51 sets `tablesFailed` in that catch and `onFloorSave` returns while it
+  is set. Dry-run in the 2026-12-18.4 gate commit message.*
 ## D. Cross-repo contracts
 
 - **D1 Serve/status state machine** (core + waiter + canary) changes together — `groupKeyForItem`,
@@ -1825,6 +2005,41 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   canary as "scoped to qrate-online-webapp only" with the schedule row `onDemandOnly`; the pushed 839f092 names
   canary 617876d7, which moved the spec, and canary 73e944bd records its Fargate on-demand green. Dry-run in the
   2026-12-18.3 gate commit message.*
+
+- **D33 A profile read that came back without its diet / allergen fields is never applied client-side as "no
+  preferences"** (2026-12-18, Avi YES 2026-12-18; `fail-open-default-on-read-error`, recurring; from the
+  reviewer-blocked draft of qrate-online-webapp 15da08b, which shipped the fix). Extends D29 from requests to
+  filters applied in the client. When a client pre-fills or applies a diet / allergen filter from the signed-in
+  profile (Kar Filters, the online diet tray, a waiter seat pre-fill), it applies it only after a profile read that
+  CARRIED the diet fields; a failed read, a claims-only user (token, no `/diner/profile` body) or a read without
+  `dietary_restrictions` / `allergens` is NOT "this guest has no preferences". Until then the client shows that the
+  saved preferences could not load (and retries), and never marks them applied or shows an empty filter as the
+  guest's own. A unit test covers the failed and claims-only reads. Applying `[]` from an unloaded profile ⇒ **P1**
+  when it guards allergens or a diet, else **P2**; no failed-read test ⇒ **P2**. **Trigger** (python; TypeScript):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True,errors='replace').stdout`
+  `code=['--','*.ts','*.tsx',':!*.test.*',':!*__tests__*',':!*.spec.*',':!e2e/*',':!*.d.ts']`
+  `APPLY=re.compile(r"(?<!function )\bprofile\w*(Keys|Filters?|Prefs)\(|set\w*(Filters?|Diet\w*|Allergens?)\([^)]*\b(profile|user|me)\b|\b(profile|user|me)\??\.(dietary\w*|diet\w*|allergens?|allergies)\s*(\?\?|\|\|)\s*\[\]")`
+  `GUARD=re.compile(r"\bif\s*\(.*(loaded|known|success|ready|hasDiet)",re.I)`
+  `for f in g('diff','--name-only','--diff-filter=AM',f'{b}..{h}',*code).split():`
+  `  add=set(); n=0`
+  `  for l in g('diff','-U0',f'{b}..{h}','--',f).splitlines():`
+  `    m=re.match(r'@@ -\S+ \+(\d+)',l)`
+  `    if m: n=int(m[1]); continue`
+  `    if l.startswith('+') and not l.startswith('+++'): add.add(n); n+=1`
+  `  L=g('show',f'{h}:{f}').split('\n')`
+  `  for i,t in enumerate(L,1):`
+  `    if i in add and APPLY.search(t) and not re.match(r'\s*(export\s+)?(function|const \w+ = \()',t) and not any(GUARD.search(x) for x in L[max(0,i-7):i-1]):`
+  `      print(f'{f}:{i}: profile diet/allergen set applied with no loaded-state guard in the 6 lines above: {t.strip()[:90]}')`
+  `EOF`
+  — each printed line is the finding unless a loaded-state check above it (the 6 lines it reads, or an early return
+  further up) holds. It reads the line the diff adds that derives a filter from the profile (`profileFilterKeys(`,
+  `setFilters(…profile…)`, `user?.dietary_restrictions ?? []`). A Swift or Kotlin client is read by hand. *Why: the v8
+  draft's DietTray applied `profileFilterKeys(user)` whenever a user existed, so a failed `/diner/profile` left a
+  claims-only user marked applied with 0 filters, the tray saying "Logged in", and no retry (reviewer P2,
+  2026-12-18). 15da08b applies only when `profileDietState(user) === 'loaded'`. Dry-run in the 2026-12-18.4 gate
+  commit message.*
 
 ### Release trains
 
