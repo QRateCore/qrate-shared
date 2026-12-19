@@ -1057,6 +1057,34 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   (`r?.status === 503`, `ownerApiClient`). Control: a scratch commit on 90453d51 that drops the 403 sentence
   prints nothing (no hit). On owner `origin/main` (90453d51, whole tree) it prints 27 lines in 16 files;
   they are each a finding the next time that file is edited, unless an opt-out as in (a) covers the call.*
+- **C22 A control made swipe-only (gesture-only) keeps a clickable path for keyboard and screen-reader users, and an
+  E2E test drives that path** (2026-12-18, Avi YES 2026-12-18; `gesture-only-control-no-a11y-path`; from the round-1
+  review of qrate-online-webapp 839f092, the mobile welcome's frosted "Swipe up to start your order" button). When a
+  diff makes a swipe, drag or flick the advertised way to act — a swipe-up start, a swipe-to-dismiss sheet, a
+  drag-to-reorder list, a swipe carousel, a tap that now only nudges — every action that gesture performs still has a
+  focusable, clickable control that does the same thing: a real `<button>` (or `role="button"` with Enter and Space),
+  not `aria-hidden`, not `tabindex="-1"`, reachable by Tab and by a screen reader (VoiceOver / TalkBack take over
+  swipes and send a click on double-tap). A visually hidden button counts; arrows, dots, tabs or a keyboard shortcut
+  count when they do the same thing. And an E2E spec activates THAT path — `.click()`, `dispatchEvent('click')`,
+  `.press('Enter')` / `.press(' ')`, or `focus()` then `keyboard.press` — and asserts the outcome (the next screen,
+  the reordered row). A spec that drives only `page.mouse`, `page.touchscreen` or synthetic touch events proves the
+  gesture, not the path. No clickable path, or one that is `aria-hidden` / out of the tab order ⇒ **P1** (keyboard and
+  screen-reader users cannot get past it); a path with no E2E that activates it ⇒ **P2**. Applies to every webapp
+  (C), guest-facing or not; owner drag-to-reorder lists too. **Trigger** (bash), files whose added lines carry a
+  gesture handler or a swipe:
+  `for f in $(git diff --name-only <base>..HEAD -- src apps packages ':!*.test.*' ':!*__tests__*' ':!e2e/*' | grep -E '\.[jt]sx?$'); do n=$(git diff <base>..HEAD -- "$f" | grep -cE "^\+.*(onTouch(Start|Move|End)|onPointer(Down|Move|Up)|addEventListener\(.(touch|pointer)(start|move|end|down|up)|onDrag[A-Za-z]*(Start|Move|End)|useDrag|[Ss]wipe)"); [ "$n" -gt 0 ] && echo "$f $n"; done`
+  — for each printed file name every action a gesture performs there and its clickable control (none ⇒ P1), then
+  `git grep -nE "<that control's testid or accessible name>" HEAD -- e2e` and read each hit for one of the
+  activations above plus an assertion on the outcome; no such hit ⇒ the P2. The trigger lists candidates (a wheel or
+  pointer handler that only tracks a drag in progress is read and passed). Related: C2 (testids on the new control),
+  C7 (E2E moves with a control), D32 (canaries that drove the old tap). *Why: 839f092's round 1 turned the welcome's
+  `<button data-testid="welcome-start" onClick>` into an `aria-hidden` span that starts only on a swipe up, so a
+  screen-reader user could not get past the welcome (reviewer, round 1). The pushed 839f092 adds a visually hidden
+  real "Start your order" button (`welcome-start-sr`, first in tab order) plus ArrowUp / PageDown / Escape, and
+  e2e/v8.spec.ts:51 (focus + Enter) and e2e/v9.spec.ts:165 (`getByRole('button', { name: 'Start your order' })`)
+  drive it. The same day patron a013f807 kept `m2-welcome-start` a real button whose keyboard / programmatic click
+  (detail 0) still starts, and five E2E call sites press Enter on it. Dry-run in the 2026-12-18.3 gate commit message:
+  on 839f092 the trigger also lists `KarHero.tsx`, whose slide dots (`m-hero-dot-<n>`) no E2E clicks.*
 ## D. Cross-repo contracts
 
 - **D1 Serve/status state machine** (core + waiter + canary) changes together — `groupKeyForItem`,
@@ -1759,6 +1787,44 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   is the finding. *Why: the first-round brief of the 9505bc99 / be7f5446 / 038a2c3 batch had no comparison and the
   re-review brief only said the replay was "recorded in both commit messages", so the missing entry points surfaced
   only when the reviewer replayed by hand. Dry-run in the 2026-12-18.1 gate commit message.*
+
+- **D32 A guest-facing change checks every canary that drives that surface — for what each filter, choice and
+  label MEANS, not only for ids that disappear; "the canary only runs on demand" is no exemption** (2026-12-18, Avi
+  YES 2026-12-18; `canary-not-moved-with-webapp`, recurring — D10, D15; from qrate-online-webapp 839f092 → canary
+  617876d7). Applies to a diff in a guest-facing app — qrate-online-webapp, qrate-patron-webapp, qrate-waiter-webapp
+  (its tablet and host stand face guests), qrate-wine-webapp, qrate-drinks-webapp, qrate-pos-webapp — on top of D10 /
+  D15. (1) **The surface's canaries:** every spec on the canary's ORIGIN default branch (or the named canary commit's
+  tree) that drives the app — it names the app's base-URL variable directly or through a helper it imports
+  (online `ONLINE_BASE_URL`, patron `PATRON_BASE_URL`, waiter `WAITER_BASE_URL`, wine `WINE_BASE_URL`, pos
+  `POS_BASE_URL`; owner `OWNER_(MOBILE_)?BASE_URL` for D10 / D15) — whatever its schedule row says: `onDemandOnly`, no
+  `"env": "dev"` row at all (which D15 drops), "not scheduled", "this task was scoped to the app repo" and "a
+  follow-up will move it" are not exemptions (canary schedules stay off and canaries are run by hand, Avi
+  2026-12-02).
+  (2) **Meaning:** for each such spec that names a test id, option key, value or label the diff adds, removes or
+  renames — or an option whose meaning changed with no rename (a diet rule, a price or time predicate, what a chip
+  includes; `git -C <canary> grep -nwiF '<option label>' <C> -- <specs>`) — read the spec's ORACLE (its expected-set
+  function, its journey text) against the new behaviour: a removed chip it still clicks, a filter result it still
+  computes by the old rule, a label it still reads. (3) **Accounted:** each such spec is changed in a canary commit
+  the release names (D10's `canary <sha>` and push order, pushed in the same session) or recorded run green on demand
+  against the new app rev (E6). An oracle that contradicts the new meaning with no canary change in the release ⇒
+  **P1** (it reds, or worse, stays green on a rule the app no longer has); a listed spec neither moved nor run ⇒
+  **P2**. **Trigger** (bash: zsh does not word-split), `<app>` and `<canary>` checkouts, `<C>` the canary rev,
+  `<V>` the base-URL variable, `<moved>` the canary shas the release names (may be empty):
+  `s=$(git -C <canary> grep -lE '<V>' <C> -- src | sed "s|^<C>:||"); hs=$(echo "$s" | grep '^src/helpers/'); while :; do n=$( { echo "$hs"; for h in $hs; do git -C <canary> grep -lE "\./$(basename "$h" .ts)['\"]" <C> -- src/helpers/ | sed "s|^<C>:||"; done; } | grep . | sort -u); [ "$n" = "$hs" ] && break; hs=$n; done; specs=$( { echo "$s"; for h in $hs; do git -C <canary> grep -lE "helpers/$(basename "$h" .ts)['\"]" <C> -- 'src/*.spec.ts' | sed "s|^<C>:||"; done; } | grep -E '^src/[^/]+\.spec\.ts$' | sort -u)`
+  `d=$(git -C <app> diff <base>..HEAD -- src apps ':!*.test.*' ':!*__tests__*' ':!e2e/*' | grep -E '^[-+][^-+]'); keys=$( { echo "$d" | grep -oE "[A-Za-z]*[tT]est[iI]d=(\"[^\"]*\"|'[^']*'|\{[^}]*\}?)" | grep -oE "[\"'\`][a-z][a-z0-9-]{2,}" | cut -c2-; echo "$d" | grep -oE "\b(key|value|label|id): *['\"][^'\"]{3,40}['\"]" | sed -E "s/^[a-z]+: *['\"]//; s/['\"]$//"; } | sort -u)`
+  `moved=$(for c in <moved>; do git -C <canary> diff --name-only "$c^" "$c"; done | sort -u); echo "$keys" | while IFS= read -r k; do [ -n "$k" ] || continue; git -C <canary> grep -lwF -- "$k" <C> -- $specs $hs | sed "s|^<C>:||" | grep -vxF -f <(printf '%s\n' "$moved") | while IFS= read -r f; do printf '%s :: %s\n' "$k" "$f"; done; done`
+  — each printed `<key> :: <file>` is a spec (or a helper: list its specs as D15 does) to read for (2) and account for
+  in (3). It reads the ids and option keys on the changed lines (every quoted id in a `data-testid=` / `testId=` /
+  `*TestId=` value, ternaries and `` `filter-${key}` `` prefixes included) plus quoted `key:` / `value:` / `label:` /
+  `id:` literals; an id held only in a variable (`data-testid={testId}`) is read at its caller, as C10 says.
+  D10's file-level id list still applies for a control whose effect changed with no line naming it. Related: C8
+  (rendered text), C10 / C11 (testid removals wait for the canary origin), D30 (real-menu diet comparison), E6.
+  *Why: 839f092 ported the patron Kar Filters to the online storefront: Vegetarian / Vegan / Gluten-free each
+  gained 12 dishes (alcohol exempt) and the "Under $10" chip went away, while canary `online-diet-filter` still
+  clicked `filter-under10` (odf-05/06) and computed odf-02..04 by the old rule. Its pre-rebase draft deferred the
+  canary as "scoped to qrate-online-webapp only" with the schedule row `onDemandOnly`; the pushed 839f092 names
+  canary 617876d7, which moved the spec, and canary 73e944bd records its Fargate on-demand green. Dry-run in the
+  2026-12-18.3 gate commit message.*
 
 ### Release trains
 
