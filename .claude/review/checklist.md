@@ -2112,8 +2112,9 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   (2026-12-06, Avi; `unrun-off-dev-branch-code-on-prod-row`, recurring; from kar-session-lifecycle
   466504f..7a42e00). A canary diff that adds or changes a branch only a non-dev row executes (an
   `ENVIRONMENT !== 'dev'` test, a flag derived from one such as `KSL_STRICT_CLOSE = ENVIRONMENT === 'dev'`, a
-  prod-only fixture path) needs one of: (a) one on-demand run IN that env of code containing the change (E6
-  evidence, with `CANARY_ENVIRONMENT=staging|prod`); or (b) that env's row held code-OFF (E8) or disabled —
+  prod-only fixture path, a per-row switch set in a staging or prod row's `extraEnv` (below)) needs one of:
+  (a) one on-demand run IN that env of code containing the change (E6 evidence, with
+  `CANARY_ENVIRONMENT=staging|prod`); or (b) that env's row held code-OFF (E8) or disabled —
   and the commit message says which (`off-dev run: <task id>` or `<env> row held: <how>`). Forcing the dev
   flag on dev is not evidence: the off-dev app differs. A live `DISABLED` alone is re-armed by a fleet
   Resume (E8), so it counts only with the note. Missing ⇒ **P2**. **Trigger:**
@@ -2123,6 +2124,30 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   *Why: 466504f..7a42e00 made the strict J1 close-out dev-only and gave staging/prod a new tolerant branch
   (two extra phones, no socket cut, one-reload allowance) that never ran there, while `kar-session-lifecycle`
   stayed code-ON in `PROD_PROVEN`; three review rounds found it only by reading.*
+  **Per-row switches are environment checks too** (2026-12-19, Avi; same slug, recurring; reviewer PROMOTE
+  from canary 69a62067). A name/value set in a staging or prod row's `extraEnv` in
+  `infrastructure/canary-schedule-map.json` that differs from what the dev run gets (the dev row's value for
+  the same canary, else the entrypoint `${NAME:-…}` default, else `optional('NAME', …)` in `src/config.ts`;
+  the trigger prints the dev row's value, the two defaults are read by hand) selects a branch only that row
+  reaches, exactly like an `ENVIRONMENT !== 'dev'` test. A diff that adds or changes such an entry, or adds or
+  changes code that reads one (`CONFIG.NAME`, `process.env.NAME`, a bare NAME, the `if` it decides and both of
+  its arms), the trigger matching the name and the arms read by hand, needs (a) or (b) above for each env whose
+  row carries it, with the same message note. The (a) run replays that row's schedule `Input` (canary-authoring Rule 1): a bare `run-task`
+  gets no `extraEnv` and so runs the dev arm. Setting the switch on dev, or running dev with it forced, is not
+  evidence. Missing ⇒ **P2**, as above. **Trigger** (bash with jq; substitute `<base>`):
+  `f() { git show "$1":infrastructure/canary-schedule-map.json | jq -r '(map(select(.env == "dev") | {key: .canaryKey, value: ((.extraEnv // []) | map({key: .name, value: .value}) | from_entries)}) | from_entries) as $d | .[] | select(.env != "dev") | . as $r | (.extraEnv // [])[] | select(.value | test("^([A-Za-z_,]+|[01])$")) | select(.value != ($d[$r.canaryKey][.name] // "")) | "\(.name)=\(.value) \($r.scheduleName) dev=\($d[$r.canaryKey][.name] // "unset")"' | sort; }`
+  then `diff <(f <base>) <(f HEAD) | grep '^>'` (the switch entries the diff adds or changes on a non-dev
+  row, each with the dev row's value), then
+  `s=$(f HEAD | sed 's/=.*//' | sort -u | paste -sd'|' -); git diff <base>..HEAD -- src/ playwright.config.ts | grep -nE "^[+-][^+-].*\b($s)\b"`
+  (code that reads a non-dev switch), and the message grep above. A `dev=unset` line is a branch only when the
+  entrypoint or `src/config.ts` default differs from its value; one equal to it (`CANARY_LAYOUT=kar` against
+  `${CANARY_LAYOUT:-kar}`) adds no branch: pass it, and pass a part-2 hit on such a name. The value filter
+  keeps bare words, word lists and `0` / `1` (switches and modes); ids, emails, URLs, numbers and names with
+  spaces are fixture data and are left out. *Why: 69a62067 added `WAITER_VOID_REASON_SHIPPED` (entrypoint
+  `${WAITER_VOID_REASON_SHIPPED:-true}`, `false` on the cross-journey-ledger staging and prod rows): off, cjl-09
+  skips the void-gate checks and closes the sheet with Keep, an arm that had never run against the real
+  staging or prod waiter, and nothing in the message said so. E9's first trigger reads only `ENVIRONMENT ==`
+  tests in spec and helper diffs and printed nothing there; dry-run in the 2026-12-19.1 gate commit.*
 
 - **E10 A rewritten canary proven green on demand rewrites its own "red / unproven" notes in the same
   commit** (2026-12-08, Avi; `stale-doc-after-contract-change`, recurring; E7's sibling for rewrites; from
@@ -2606,12 +2631,15 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   of them the trigger hits), then each rule of the kind it misses as `skip <id>: <why>`, and the ids it hits that
   are not of the kind. A trigger that misses an existing rule of its own kind with no named reason ⇒ **P2**: it
   reports "nothing of this kind here" for the very shapes it was written to catch. **Trigger:**
-  `git diff <base>..HEAD -- .claude/review/checklist.md | grep -cE "^\+.*(-- \.claude/review/checklist\.md|'\.claude/review/checklist\.md')"`
+  `git diff <base>..HEAD -- .claude/review/checklist.md | grep -cE "^\+[^+].*[:/ '\"]\.claude/review/checklist\.md"`
   — non-zero, then
   `git log --format=%B <base>..HEAD | grep -cE '^ *kind census: .+ [0-9]+ */ *[0-9]+ on [a-z][a-z0-9-]* [0-9a-f]{7,40}'`
   — 0 is the finding. *Why: the 2026-12-18.2 id-census trigger (canary 6011290) was written from the step-id
   and ARN patterns in front of its author and never run over the checklist, so it missed D10 and 13 other
-  id-picking rules (above). Dry-run in the 2026-12-18.5 gate commit message.*
+  id-picking rules (above). Dry-run in the 2026-12-18.5 gate commit message. Its first part then counted
+  only `-- <path>` and quoted forms, so `git show HEAD:.claude/review/checklist.md` slipped past; widened
+  2026-12-19.1 to any `:`, `/`, space or quote before the path, skipping the `+++ b/…` diff header
+  (reviewer P3 of the 2026-12-18.5 round).*
   **A trigger that asks whether an object exists is dry-run in a FRESH clone of origin** (2026-12-17, Avi;
   `g16-dry-run-workspace-only-objects`; from the 2026-12-13.3 round 2). When a new or changed trigger relies on
   `git cat-file`, `merge-base`, `--is-ancestor`, `--contains`, `rev-parse --verify` or on whether a sha exists,
