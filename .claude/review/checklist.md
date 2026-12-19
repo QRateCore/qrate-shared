@@ -2042,6 +2042,116 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   claims-only user marked applied with 0 filters, the tray saying "Logged in", and no retry (reviewer P2,
   2026-12-18). 15da08b applies only when `profileDietState(user) === 'loaded'`. Dry-run in the 2026-12-18.4 gate
   commit message.*
+- **D34 A settings page's older-core mode saves back every key the older core still stores** (2026-12-19, Avi YES
+  2026-12-19; `deploy-second-before-core-deployed`, recurring; from owner 3e6cd4cb; related to D21, D24). A
+  `[DEPLOY SECOND]` webapp page that detects an older core (a `serverSupports…` / `supports…` predicate, a key
+  missing from the core's answer, an "older core" or "older backend" branch) and shows the new control read-only
+  still SAVES the whole settings object on that core when any other field changes. That save sends back, unchanged,
+  every key the older core still stores and reads: never deleted from the draft, left out of the body or pinned to a
+  constant. A newer core that retired the key ignores it, so keeping it costs nothing; dropping it silently resets
+  the owner's stored setting the first time they save anything else. A unit test feeds the older core's real
+  settings answer, with the legacy keys set, through the page's load → save path and asserts each one comes back
+  unchanged. A dropped or pinned key ⇒ **P2** (**P1** when the key decides what guests pay and the page's prod build
+  can meet an older core). **Trigger** (python; TypeScript; prints only when a changed file names an older-core mode):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True,errors='replace').stdout`
+  `O=r'\bserverSupports\w*|\bsupports[A-Z]\w*|\b[Oo]lder[ -]?([Cc]ore|[Bb]ackend|[Ss]erver|API)\b|\boldCore\b|\bcore (without|older than)\b'`
+  `D=r'\bdelete +[^;]*\.[a-z_][a-z0-9_]* *;|\{ *[a-z_][\w, ]*, *\.\.\.[A-Za-z_]\w* *\} *=|\b[a-z][a-z0-9]*_[a-z0-9_]+ *: *(0|null|false|undefined|\[\]|\{\}) *[,}]'`
+  `X=r'(^|/)(tests?|__tests__|e2e)/|\.(test|spec)\.|\.d\.ts$'`
+  `fs=[f for f in g('diff','--name-only',f'{b}..{h}').split() if re.search(r'\.tsx?$',f) and not re.search(X,f)]`
+  `if not any(re.search(O,g('show',f'{h}:{f}')) for f in fs): sys.exit()`
+  `f,n='',0`
+  `for l in g('diff','-U0',f'{b}..{h}','--',*fs).split('\n'):`
+  `  if l.startswith('+++ '): f=l[6:]; continue`
+  `  m=re.match(r'@@ -\S+ \+(\d+)',l)`
+  `  if m: n=int(m[1])-1; continue`
+  `  if not l.startswith('+') or l.startswith('+++'): continue`
+  `  n+=1`
+  `  if re.search(D,l[1:]) and not re.search(r'\bif *\(| \? |&&|\|\||^\+\s*(export\s+)?const [A-Z][A-Z0-9_]* *[:=]',l): print(f'{f}:{n}: {l[1:].strip()[:140]}')`
+  `EOF`
+  — each printed line (an added `delete <obj>.<key>;`, a rest-destructure that leaves keys out, or a snake_case
+  settings key set to 0, null, false, undefined, [] or {} with no condition on the line) is read against the older
+  core's stored keys: one the older core still stores and the save no longer returns is the finding. Uppercase
+  `const` defaults and lines with their own condition are skipped. *Why: 3e6cd4cb (the per-order "Online ordering
+  fee") made withDefaults delete the stored `pricing` and both withDefaults and forSave send `markup_pct: 0`, while
+  its `serverSupportsFee` branch showed the fee read-only on a core older than ab68fd86; there, the first save of any
+  other setting reset the restaurant's online `pricing` markup to "same as dine-in" (reviewer P2, deferred,
+  2026-12-19). Dry-run in the 2026-12-19.3 gate commit message.*
+- **D35 A money helper that reads a new input field with a zero default names every caller that must now supply
+  it** (2026-12-19, Avi YES 2026-12-19; `owner-surface-missing-new-money-field`, recurring; from core ab68fd86 and
+  9e8a2194, the per-order "Online ordering fee"; related to B8, D21). When a shared money or total helper gains an
+  input it reads with a zero fallback — a dict key read as `.get('<key>') or 0`, an object field read as `?? 0` or
+  `|| 0`, a new parameter defaulted to 0 or None — every caller that builds that input must now supply it. A caller
+  that does not still runs and computes the OLD total (no fee, tip or tax), with no error. The builder greps every
+  call site (the helper's callers, and for a private `_helper` the callers of the public function that wraps it)
+  and, per caller, either supplies the field (selects the column, copies the key) or says in the message why that
+  caller's input already carries it; a test feeds one such caller's real input and asserts the new total. A caller
+  left on the old total ⇒ **P1** when that total is charged, sent to a POS or payment processor, or billed, else
+  **P2** (an owner screen or report). **Trigger** (python; Python and TypeScript):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True,errors='replace').stdout`
+  `M=r'(?i:[a-z_]*(?:fee|tip|tax|total|cents|minor|amount|price|discount|surcharge|gratuity|basis|charge)[a-z_]*)'`
+  `R=[r"\.get\(\s*['\"]("+M+r")['\"]\s*(?:\)\s*or\s*0\b|,\s*0\b)",r"\??\.("+M+r")\s*\)?\s*(?:\?\?|\|\|)\s*0\b",r"^\s*(?:async\s+)?(?:def|function)\s+\w+\s*\(.*\b("+M+r")\??\s*(?::[^=,)]*)?=\s*(?:0|None)\b"]`
+  `X=r'(^|/)(tests?|__tests__|e2e|node_modules|site-packages)/|\.(test|spec)\.|test_[^/]*\.py$|\.d\.ts$|^layers/[^/]+/python/(?!qrate_shared/)[^/]+/'`
+  `F=r'^\s*(?:export\s+)?(?:async\s+)?def\s+(\w+)|\bfunction\s+(\w+)|\b(?:const|let)\s+(\w+)\s*=\s*(?:async\s*)?\(|^\s*(?:(?:public|private|protected|static|async)\s+)*(?!(?:if|for|while|switch|catch|return)\b)(\w+)\s*\([^)]*\)\s*(?::[^={]+)?\{'`
+  `S=lambda p: g('show',f'{h}:{p}').split('\n')`
+  `ind=lambda x: len(x)-len(x.lstrip())`
+  `def fn(L,n,py=True):`
+  `  bal=0`
+  `  for i in range(min(n,len(L))-2,-1,-1):`
+  `    bal+=L[i].count('{')-L[i].count('}')`
+  `    m=re.search(F,L[i])`
+  `    if m and (ind(L[i])<ind(L[n-1]) if py else bal>0): return next(x for x in m.groups() if x),i`
+  `  return None,None`
+  `def body(L,i):`
+  `  out=[L[i]]`
+  `  for x in L[i+1:]:`
+  `    if x.strip() and ind(x)<=ind(L[i]) and not re.match(r'\s*[)\]}]',x): break`
+  `    out.append(x)`
+  `  return '\n'.join(out)`
+  `def callers(func,field,home,depth,seen):`
+  `  stem=re.sub(r'\.\w+$','',home.rsplit('/',1)[-1])`
+  `  for c in g('grep','-nE','(^|[^A-Za-z0-9_])'+func+' *[(]|<'+func+'([^A-Za-z0-9_]|$)',h,'--','*.py','*.ts','*.tsx').split('\n'):`
+  `    p=c.split(':',3)`
+  `    if len(p)<4 or re.search(X,p[1]) or re.match(r'\s*(#|//|\*|/\*)',p[3]) or re.search(r'^\s*(?:export\s+)?(?:async\s+)?(?:def|function)\s+'+func+r'\b',p[3]): continue`
+  `    if re.search(func+r' *[(] *[)]|<'+func+r' */?>',p[3]): continue`
+  `    T=S(p[1])`
+  `    if p[1]!=home and not re.search(r'\b'+re.escape(stem)+r'\b','\n'.join(T)): continue`
+  `    ok=re.search(r'\b'+field+r'\b','\n'.join(T))`
+  `    print(f'  {"  "*depth}caller {p[1]}:{p[2]} {"ok" if ok else "MISSING "+field}')`
+  `    up,j=fn(T,int(p[2]),p[1].endswith('.py'))`
+  `    if func.startswith('_') and p[1]==home and up and up not in seen and depth<1 and not re.search(r'\b'+field+r'\b',body(T,j)): seen.add(up); callers(up,field,home,depth+1,seen)`
+  `f,n,done='',0,set()`
+  `for l in g('diff','-U0',f'{b}..{h}','--','.').split('\n'):`
+  `  if l.startswith('+++ '): f=l[6:]; continue`
+  `  m=re.match(r'@@ -\S+ \+(\d+)',l)`
+  `  if m: n=int(m[1])-1; continue`
+  `  if not l.startswith('+') or l.startswith('+++'): continue`
+  `  n+=1`
+  `  if re.search(X,f) or not re.search(r'\.(py|tsx?)$',f): continue`
+  `  for r in R:`
+  `    for m in re.finditer(r,l[1:]):`
+  `      L=S(f); fld=m[1]; func,i=fn(L,n,f.endswith('.py'))`
+  `      if (fld,func) in done: continue`
+  `      done.add((fld,func))`
+  `      if not func: print(f'READ {fld} at module level ({f}:{n})'); continue`
+  `      if re.search(r'[\x27"]'+fld+r'[\x27"]\s*:|\bAS\s+'+fld+r'\b|\b'+fld+r'\s*=[^=]',body(L,i)): print(f'READ {fld} in {func} ({f}:{n}) built inside'); continue`
+  `      print(f'READ {fld} in {func} ({f}:{n})')`
+  `      callers(func,fld,f,0,{func})`
+  `EOF`
+  — it prints, per new zero-default read, the helper and each caller; `MISSING <field>` (the caller's file never
+  names the field) is the finding form, and each is read: a caller whose input arrives already carrying the field
+  (a stored quote, an API body) passes, and the reviewer says so per caller. `ok` only means the file names the
+  field, so that caller's data path is still read. Reads the helper builds itself (`built inside`) and
+  zero-argument calls are skipped. A read the trigger cannot see (a multi-line parameter list, a SQL
+  `COALESCE(col, 0)`, a bare `x or 0`) is read by hand. *Why: ab68fd86 made `clover_subtotal_cents(q)` add
+  `q.get('fee_cents') or 0`, and the advance-release total check in `deferred.py` (`release_one`) calls it with no
+  test that sets the fee (reviewer P2); 9e8a2194 made `_subtotal_minor` add `order.get('online_fee') or 0` and
+  projected the column for the owner Orders list, but Insights builds `channel_inputs` for the same
+  `annotate_orders` without it, so Insights showed the pre-fee "sent to Clover" amount (reviewer P2, 2026-12-19).
+  Dry-run in the 2026-12-19.3 gate commit message.*
 
 ### Release trains
 
@@ -2079,6 +2189,31 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   run at the reviewed HEAD (transcript path + its `N passed` line). `--list`, `tsc`, a scheduled run, or a
   run of an image that predates the change is not evidence. Missing evidence for a qrate-canary change
   = **P1 BLOCK**. Applies to every canary-spec change, scheduled or not (E3 still governs arming).
+  **A run that stopped BEFORE the changed lines is not evidence for them** (2026-12-19, Avi YES 2026-12-19;
+  `canary-edit-no-on-demand-run`, recurring; from canary 6307d6c5, reviewer-blocked and never pushed, its BLOCK
+  logged in `findings.jsonl` on 2026-12-19; related to D10, D32). An on-demand run blocked before it executed the
+  diff's changed steps or helper lines — by IAM (an AccessDenied on a sweeper or other setup call), by fixture
+  setup, or at a `-00` preflight or precondition — proves nothing about those lines. Neither does an argument that
+  the changed lines are byte-identical to a sibling canary's that ran green: the sibling's fixture, data and earlier
+  steps differ (read by hand). For each edited canary whose runs all stopped that way, the brief and the commit
+  message name ONE of: (a) Avi's explicit waiver for that canary, quoted with its date; or (b) the authorised route
+  that reached the lines, with its E6 evidence — an image built from the unpushed commit and run on the Fargate
+  runner (ECS task id, `exitCode 0`, log stream), or the blocker fixed with Avi's OK (an IAM grant, a fixture change)
+  and the canary then run green locally. The message records it on a line that starts
+  `blocked-run route: <how, and the evidence>` or `blocked-run waiver: Avi <date> "<quote>"`. Missing ⇒ **P1 BLOCK**
+  (it is missing E6 evidence). **Trigger** (bash; only when
+  `git diff --name-only <base>..HEAD -- 'src/*.spec.ts' src/helpers/` prints something; wrapped lines are joined):
+  `git log --format=%B <base>..HEAD | tr '\n' ' ' | grep -oiE "\bnot run green\b|\bno green on-demand run\b|\b(stop|stops|stopped|die|dies|died|blocked|failed|red|aborted|halted) (at|before|by|on) (its |the )?(first step|pre-?flight|step 0|-00\b|[a-z0-9]+-00\b|[0-9]+ changed lines?|changed lines?)|\b(never reached|did not reach) (the |its |any )?([0-9]+ )?(changed|edited|new) (lines?|steps?|code)\b"`
+  then `git log --format=%B <base>..HEAD | grep -ciE '^ *blocked-run (route|waiver): '`
+  — part 1 printing anything while part 2 counts 0 is the finding; the reviewer pipes the brief's text through both
+  parts too. Each part-1 hit is read: a mutation run's red, or an earlier failure the message says was then re-run
+  green past the changed lines, is not a blocked run. The causes (IAM, fixture, preflight, a rate limit) are read by
+  hand: part 1 matches the stop, not its cause. *Why: 6307d6c5 changed the fee lines of online-signup-order and
+  online-whatsapp-alert, but osu-00's sweep needs `lambda:InvokeFunction` on the inbox user-sweeper, which only the
+  Fargate task role / breakglass holds, and owa-00 stopped on a fixture setting (dev Indian Aroma's published alerts
+  were "some" orders); its message argued the lines were byte-identical to online-signed-in-order's (reviewer P1,
+  twice). 00402f39 then took online-whatsapp-alert green on demand past those lines. Dry-run in the 2026-12-19.3
+  gate commit message.*
 - **E7 Scheduling a canary rewrites what still says it is unscheduled, in the same commit: its spec header and
   canary doc too, wrapped lines joined** (2026-11-29, Avi; `stale-doc-after-contract-change`, recurring; widened
   2026-12-19, Avi YES 2026-12-18, from canary d2144bd / cfd4864). The canary case of A13. **Trigger:** a diff that adds
