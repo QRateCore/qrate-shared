@@ -84,7 +84,9 @@ The gate files are **identical in every QRate repo**. To change any of them:
 2. Dry-run every new or changed checklist rule on the commit that motivated it and record the command,
    sha and hit in the commit message (checklist G16). A trigger that picks out ids by a pattern (step ids,
    canary names) also records an id-format census: a loose `grep -c` beside the trigger's own `grep -c` on
-   `origin/main`, written `id census: loose <N> / trigger <M> on <repo> <sha>`.
+   `origin/main`, written `id census: loose <N> / trigger <M> on <repo> <sha>` at the start of a line. A
+   trigger that finds a KIND of rule in `checklist.md` is run over the current checklist, and the message
+   records `kind census: <kind> <H> / <N> on <repo> <sha>` plus each rule of that kind it misses and why.
 3. List each repo's health (latest dev pipeline run and E2E-Dev) and leave red repos out, or fix them
    first (checklist A6, gate-only syncs).
 4. Run `python3 .claude/review/sync_gate.py --from . --to <dir containing all the repo checkouts>`.

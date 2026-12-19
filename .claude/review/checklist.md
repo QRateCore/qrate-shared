@@ -2566,23 +2566,51 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   runs, on `origin/<default>` of each repo the rule targets, a LOOSE `grep -c` that counts every id of that kind
   whatever its format (for step ids: `grep -cE "\{ *id: *'[^']+'" src/config.ts`) and the trigger's OWN pattern
   as a `grep -c` on the same input, and records both in the commit message, written
-  `id census: loose <N> / trigger <M> on <repo> <sha>` (one line per repo and input; `loose count <N> = trigger
-  count <M>` also counts). When the counts differ, the message lists the ids the trigger drops (`diff` of the two
+  `id census: loose <N> / trigger <M> on <repo> <sha>` at the start of a line (one line per repo and input; only
+  that line counts: a quote of an older census in prose, such as "loose count 1720 = trigger count 1720", does
+  not). When the counts differ, the message lists the ids the trigger drops (`diff` of the two
   sorted `grep -o` lists) and either widens the pattern until they match or says, per dropped format, why the rule
   need not reach it. A trigger written from the ids in front of its author silently skips the formats the author
   never saw, and the rule then reports "clean" for exactly those ids. No census for such a trigger, or counts that
-  differ with no list or reason ⇒ **P2**. **Trigger:**
-  `git diff <base>..HEAD -- .claude/review/checklist.md | grep -cE "^\+.*(\[0-9\]\{[0-9,]+\}|-NN|id: \*)"`
+  differ with no list or reason ⇒ **P2**. The ids include commit shas and pipeline execution ids picked out of
+  commit messages (`(core|patron) [0-9a-f]{7,40}`), testids picked out of source (`data-testid=…`, `testId=`),
+  canary names and schedule keys (`cnry-<key>`, `canaryKey`) and table numbers (`TABLE_NUMBER`). **Trigger:**
+  `git diff <base>..HEAD -- .claude/review/checklist.md | grep -cE "^\+.*(\[\^?[0-9A-Za-z_-]+\][*+]?\{[0-9,]+\}|\[0-9a-f|-NN|\{ *id:|id: \*|(grep|re\.[a-z]+\().*([tT]est-?[iI]d|accessibilityIdentifier|cnry-|canaryKey|TABLE_NUMBER|tableNumber))"`
   — non-zero, then
-  `git log --format=%B <base>..HEAD | tr '\n' ' ' | tr -s ' ' | grep -oiE 'loose( count)?:? *[0-9]+ *(/|=|,|vs\.?) *trigger( count)?:? *[0-9]+' | wc -l`
-  — 0 is the finding. The first count also fires on a rule that only quotes an id pattern in prose, or on a
-  fixed-width pattern that is not an id (a `[0-9]{4}` year); read those and pass them. *Why: the 2026-12-14.1 E21
+  `git log --format=%B <base>..HEAD | grep -cE '^ *id census: loose [0-9]+ */ *trigger [0-9]+ on [a-z][a-z0-9-]* [0-9a-f]{7,40}'`
+  — 0 is the finding. The first count also fires on a rule that only quotes an id pattern in prose, on a
+  fixed-width or name class that is not an id (a `[0-9]{4}` year, A15's `[A-Z0-9_]{2,}` code names, G20's
+  file-extension class) and on a testid grep whose id is filled in by hand (`'<testid>'`, as in C8, C22, G6);
+  read those and pass them. *Why: the 2026-12-14.1 E21
   loop, as first written, pulled step ids with the manifest pattern `'[a-z0-9_]+-[0-9]{2}-[a-z0-9-]+'`. On canary
   `origin/main` (8f12f12c) that pattern counts 1927 of the 1951 manifest ids: letter-suffixed `mkor-02b`,
   `ns-09a/b/c` and the hyphenated prefixes `sp-3ov-*`, `sp-aa-*`, `sp-ov-*`, `sp-tp-*` (24 ids) never print, so a
   diff touching them always passed E21 (reviewer P3, `checklist-trigger-narrower-than-rule`, recurring). Round 2
   widened the pattern and recorded "loose count 1720 = trigger count 1720" (canary 482865ae); the same pattern
-  counts 1951 / 1951 on 8f12f12c. The reviewer of that sync asked for the census on every such trigger.*
+  counts 1951 / 1951 on 8f12f12c. The reviewer of that sync asked for the census on every such trigger. The
+  2026-12-18.2 trigger itself counted only `[0-9]{…}`, `-NN` and `id: *`: it gave 0 on D10's testid and
+  canary-sha triggers (canary e788577) and missed 14 of the 24 rules in this file whose trigger picks ids, and
+  its second count took quoted history ("loose count 1720 = trigger count 1720", four times in its own message)
+  for a census (reviewer P3 ×2, 2026-12-18.2). Census of the widened trigger in the 2026-12-18.5 gate commit.*
+  **A trigger that picks out a KIND of rule is run over the current checklist and shown to hit every rule of
+  that kind** (2026-12-18, Avi; `checklist-trigger-narrower-than-rule`, recurring; reviewer PROMOTE of the
+  2026-12-18.2 round). When a new or changed trigger reads `checklist.md` to find rules of a kind (rules whose
+  trigger picks ids by a pattern, asks whether an object exists, reads prose, names several file formats, and so
+  on), the builder runs it over the CURRENT `checklist.md` on qrate-canary's `origin/main`, with every line fed in
+  as an added line and tagged with its rule id:
+  `git show origin/main:.claude/review/checklist.md | awk '/^(#|- )/{id=""} match($0,/^- \*\*[A-G][0-9]+[a-z]? /){id=substr($0,5,RLENGTH-5)} id!=""{print "+" $0 "\t#" id}' | grep -E '<the trigger pattern>' | sed 's/.*#//' | sort -u`
+  (it prints the ids of the rules the trigger hits). The builder also reads the checklist for every rule of that
+  kind, and records in the commit message, per trigger, a line written
+  `kind census: <kind> <H> / <N> on <repo> <sha>` (<N> = the rules of that kind found by reading, <H> = how many
+  of them the trigger hits), then each rule of the kind it misses as `skip <id>: <why>`, and the ids it hits that
+  are not of the kind. A trigger that misses an existing rule of its own kind with no named reason ⇒ **P2**: it
+  reports "nothing of this kind here" for the very shapes it was written to catch. **Trigger:**
+  `git diff <base>..HEAD -- .claude/review/checklist.md | grep -cE "^\+.*(-- \.claude/review/checklist\.md|'\.claude/review/checklist\.md')"`
+  — non-zero, then
+  `git log --format=%B <base>..HEAD | grep -cE '^ *kind census: .+ [0-9]+ */ *[0-9]+ on [a-z][a-z0-9-]* [0-9a-f]{7,40}'`
+  — 0 is the finding. *Why: the 2026-12-18.2 id-census trigger (canary 6011290) was written from the step-id
+  and ARN patterns in front of its author and never run over the checklist, so it missed D10 and 13 other
+  id-picking rules (above). Dry-run in the 2026-12-18.5 gate commit message.*
   **A trigger that asks whether an object exists is dry-run in a FRESH clone of origin** (2026-12-17, Avi;
   `g16-dry-run-workspace-only-objects`; from the 2026-12-13.3 round 2). When a new or changed trigger relies on
   `git cat-file`, `merge-base`, `--is-ancestor`, `--contains`, `rev-parse --verify` or on whether a sha exists,
