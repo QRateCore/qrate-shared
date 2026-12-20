@@ -2199,12 +2199,13 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   message name ONE of: (a) Avi's explicit waiver for that canary, quoted with its date; or (b) the authorised route
   that reached the lines, with its E6 evidence — an image built from the unpushed commit and run on the Fargate
   runner (ECS task id, `exitCode 0`, log stream), or the blocker fixed with Avi's OK (an IAM grant, a fixture change)
-  and the canary then run green locally. The message records it on a line that starts
+  and the canary then run green locally; or (c) only when every condition of the disclosed-gap exception below
+  holds, its `blocked-run gap:` line. The message records it on a line that starts
   `blocked-run route: <how, and the evidence>` or `blocked-run waiver: Avi <date> "<quote>"`. Missing ⇒ **P1 BLOCK**
   (it is missing E6 evidence). **Trigger** (bash; only when
   `git diff --name-only <base>..HEAD -- 'src/*.spec.ts' src/helpers/` prints something; wrapped lines are joined):
   `git log --format=%B <base>..HEAD | tr '\n' ' ' | grep -oiE "\bnot run green\b|\bno green on-demand run\b|\b(stop|stops|stopped|die|dies|died|blocked|failed|red|aborted|halted) (at|before|by|on) (its |the )?(first step|pre-?flight|step 0|-00\b|[a-z0-9]+-00\b|[0-9]+ changed lines?|changed lines?)|\b(never reached|did not reach) (the |its |any )?([0-9]+ )?(changed|edited|new) (lines?|steps?|code)\b"`
-  then `git log --format=%B <base>..HEAD | grep -ciE '^ *blocked-run (route|waiver): '`
+  then `git log --format=%B <base>..HEAD | grep -ciE '^ *blocked-run (route|waiver|gap): '`
   — part 1 printing anything while part 2 counts 0 is the finding; the reviewer pipes the brief's text through both
   parts too. Each part-1 hit is read: a mutation run's red, or an earlier failure the message says was then re-run
   green past the changed lines, is not a blocked run. The causes (IAM, fixture, preflight, a rate limit) are read by
@@ -2213,6 +2214,44 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   Fargate task role / breakglass holds, and owa-00 stopped on a fixture setting (dev Indian Aroma's published alerts
   were "some" orders); its message argued the lines were byte-identical to online-signed-in-order's (reviewer P1,
   twice). 00402f39 then took online-whatsapp-alert green on demand past those lines. Dry-run in the 2026-12-19.3
+  gate commit message.*
+  **Exception: a disclosed gap on an unscheduled, unswept canary is P2, not P1** (2026-12-19, Avi YES 2026-12-19;
+  `canary-edit-no-on-demand-run`, recurring; reviewer PROMOTE from canary 59485e19; `canary-authoring.md` Rule 4).
+  The paragraph above still governs every other case. An on-demand run that is green up to ONE disclosed gap is
+  **P2**, with the end-to-end green owed, only when ALL of these hold: (1) the canary has no row of any kind in
+  `infrastructure/canary-schedule-map.json` at HEAD (no `canaryKey` entry, enabled or not), so it is unscheduled;
+  (2) it is a key of `SWEEP_EXCLUDE` in `src/__tests__/sweep-roster-guard.spec.ts` at HEAD, so no sweep runs it;
+  (3) the cited E6 run of the reviewed HEAD passed every step before the gap step, and the gap step is neither a
+  `-00` preflight nor the canary's first step (a run that stopped there ran none of the journey: the paragraph above
+  applies; a canary with no `-00` step is read by hand); (4) the gap step failed on an error the canary throws itself,
+  whose message starts `ENDPOINT GAP` or `FIXTURE GAP` and names the core contract or fixture that does not exist
+  yet, thrown BEFORE that step's gated assertion and only on that absence (a 404/405 for a route core has not
+  shipped; a 401/403/5xx or a wrong body labelled a gap is a product failure hidden as one, read by hand), and no
+  later step ran; (5) every changed line the run did not execute is that step's gated assertion, which reads what the
+  gap names, or a later step that depends on it. A changed line before the gap, or one that does not depend on what
+  the gap names, that did not run is the P1 above (6307d6c5's owa-00 fixture stop sat before unrelated fee lines);
+  (6) the commit message records the owed green on a line that starts
+  `blocked-run gap: <canaryKey> <step id> <ENDPOINT GAP|FIXTURE GAP>: <what closes it>; owed: end-to-end green`
+  (plus the gated steps' mutation reds, E21), due before any schedule-map row (E3, `canary-authoring.md` Rule 1).
+  With (1)-(5) holding and the owed green written only in prose, it is still P2, plus **P3** for the missing line.
+  Any other non-green or missing run, a scheduled or swept canary, a stop at a `-00` or first step, a second gap, or
+  a stop labelled anything but those two gaps (a contract, data or infra gap) stays **P1** under the paragraph
+  above. **Trigger** (bash; only when the paragraph above's diff condition holds; wrapped lines are joined):
+  part 1 `git log --format=%B <base>..HEAD | tr '\n' ' ' | grep -oiE "\b(fail(s|ed|ing|ures?)?|reds?|stop(s|ped)?|die[sd]|threw|throws|blocked by|stuck at)[^[:alpha:].;][^.;]{0,59}\b(endpoint|fixture)[ -]gaps?\b"`;
+  part 2 `git log --format=%B <base>..HEAD | grep -E '^ *blocked-run gap: '`; then, for each canaryKey `<k>` a
+  part-2 line names (or, when part 1 prints and part 2 does not, the key the reader finds):
+  `jq --arg k '<k>' '[.[] | select(.canaryKey == $k)] | length' infrastructure/canary-schedule-map.json`
+  (must print 0) and `awk '/^const SWEEP_EXCLUDE/,/^};/' src/__tests__/sweep-roster-guard.spec.ts | grep -c "^ *'<k>':"`
+  (must print 1), and `git log --format=%B <base>..HEAD | grep -E '^ *blocked-run gap: [^ ]+ [^ ]*-00\b'`
+  (must print nothing). A part-2 line whose key fails either count, or that names a `-00` step, is the P1 above.
+  Part 1 printing while part 2 prints nothing is read: a mutation red at a gap, a preflight described as failing
+  with a gap, or a gap the commit removes is not a stop of the cited run; a cited run stopped at a gap with the owed
+  green only in prose is the P2 + P3; any other stop is the P1 above. Conditions (3)-(5) are read by hand against
+  the cited run. *Why: 59485e19 added online-whatsapp-alert with no schedule row and a `SWEEP_EXCLUDE` entry; its
+  control run passed owa-00..04, owa-05 failed "ENDPOINT GAP: the Send test 202 carried no delivery_ids" (core had
+  no owner read of `online_alert_deliveries` yet) and owa-06 never ran. The reviewer graded that P2 with the
+  end-to-end green owed (`findings.jsonl`, 2026-12-19 03:01Z and 03:07Z), while every blocked run in the same log
+  was P1; 00402f39 then took it green past the gap once core 5fc483e3 shipped the read. Dry-run in the 2026-12-19.4
   gate commit message.*
 - **E7 Scheduling a canary rewrites what still says it is unscheduled, in the same commit: its spec header and
   canary doc too, wrapped lines joined** (2026-11-29, Avi; `stale-doc-after-contract-change`, recurring; widened
