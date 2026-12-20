@@ -883,6 +883,29 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   2026-12-18). c4d1c215 moved the reason to `cancellation_reason_code` (no CHECK list) and added 7 real-Postgres
   tests in `tests/test_owner_cancel_online_db.py`, run by the COMMISSION_DB_REQUIRED step. Dry-run in the
   2026-12-18.4 gate commit message.*
+- **B25 Core CI plus the tests a diff adds stays under the CodeBuild timeout, with headroom** (2026-12-19, Avi YES
+  2026-12-19; `ci-duration-over-timeout`; from the 2026-12-19 core dev CI at 0c296b03, which hit the old 45 min limit
+  (BUILD TIMED_OUT) while the backend suite plus the real-Postgres block took 39-41 min). A CodeBuild project that
+  runs past its `timeout` is killed, so the stage goes red with no test failing, and every later push queues behind a
+  red CI. A diff that adds tests, a real-DB step (B11, B17) or a CI step to qrate-core, or that edits
+  `infrastructure-cdk-cicd/lib/cicd-core-pipeline-stack.ts`, therefore (a) states in the commit message or the brief
+  the SLOWEST of the last five Succeeded core CI runs, in minutes, and the minutes the added tests take locally, and
+  (b) keeps that slowest run (plus the added minutes) at or under 80% of the CI project's `timeout`. Over 80%
+  ⇒ **P2**; at or over 100% of the timeout ⇒ **P1**; raising the timeout is a CI/CD stack change and follows B21
+  (named deployer, deploy id). A diff that only RAISES the timeout does not need its own added-minutes figure.
+  **Trigger** (bash; run in qrate-core's root after `git fetch`; `f` is the stack file at the ref under review, `p` the
+  dev pipeline; `AdminUser` cannot read CodeBuild, so the durations come from CodePipeline):
+  `f=infrastructure-cdk-cicd/lib/cicd-core-pipeline-stack.ts; p=qrate-cicd-qrate-core-dev`
+  `t=$(awk "/new codebuild.PipelineProject\(this, 'CiProject'/{a=1} a&&/timeout: cdk.Duration.minutes\(/{match(\$0,/minutes\([0-9]+\)/); print substr(\$0,RSTART+8,RLENGTH-9); exit}" "$f")`
+  `d=$(aws codepipeline list-action-executions --pipeline-name "$p" --profile qrate --max-items 60 --output json --query 'actionExecutionDetails[?stageName==`CI` && status==`Succeeded`]|[0:5].[startTime,lastUpdateTime]' | python3 -c "import json,sys,datetime as D;r=json.load(sys.stdin);f=lambda s:D.datetime.fromisoformat(s);print(max(round((f(b)-f(a)).total_seconds()/60) for a,b in r))")`
+  `[ "$d" -gt $((t*8/10)) ] && echo "CI-HEADROOM: slowest recent CI run ${d} min is over 80% of the ${t} min CodeBuild timeout"`
+  — a printed CI-HEADROOM line is the finding (P2, or P1 when `d` is at or over `t`); the reviewer then reads that the
+  message gives the added-test minutes. Not pinned to a diff: it measures the pipeline as it stands, so run it on
+  EVERY diff that matches the paths above. *Why: 0c296b03's CI ran 45+ min against the 45 min limit; the limit was
+  raised to 60 (core cicd stack, 2026-12-19) and the last eight Succeeded runs took 42-47 min, so 47 min sits one
+  minute under the 48 min line, and the next heavy DB test crosses it. Dry-run in the 2026-12-19.5 gate commit
+  message.*
+
 ## C. Webapps (owner / admin / patron / waiter / wine / landing)
 
 - **C1 Shared types from `@qrate/shared`**, never local `@/types` for shared models (owner).
