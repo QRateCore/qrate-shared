@@ -897,14 +897,19 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   dev pipeline; `AdminUser` cannot read CodeBuild, so the durations come from CodePipeline):
   `f=infrastructure-cdk-cicd/lib/cicd-core-pipeline-stack.ts; p=qrate-cicd-qrate-core-dev`
   `t=$(awk "/new codebuild.PipelineProject\(this, 'CiProject'/{a=1} a&&/timeout: cdk.Duration.minutes\(/{match(\$0,/minutes\([0-9]+\)/); print substr(\$0,RSTART+8,RLENGTH-9); exit}" "$f")`
-  `d=$(aws codepipeline list-action-executions --pipeline-name "$p" --profile qrate --max-items 60 --output json --query 'actionExecutionDetails[?stageName==`CI` && status==`Succeeded`]|[0:5].[startTime,lastUpdateTime]' | python3 -c "import json,sys,datetime as D;r=json.load(sys.stdin);f=lambda s:D.datetime.fromisoformat(s);print(max(round((f(b)-f(a)).total_seconds()/60) for a,b in r))")`
-  `[ "$d" -gt $((t*8/10)) ] && echo "CI-HEADROOM: slowest recent CI run ${d} min is over 80% of the ${t} min CodeBuild timeout"`
-  — a printed CI-HEADROOM line is the finding (P2, or P1 when `d` is at or over `t`); the reviewer then reads that the
-  message gives the added-test minutes. Not pinned to a diff: it measures the pipeline as it stands, so run it on
+  `aws codepipeline list-action-executions --pipeline-name "$p" --profile qrate --max-items 60 --output json --query 'actionExecutionDetails[?stageName==`CI`].[status,startTime,lastUpdateTime,output.executionResult.externalExecutionSummary]' | python3 -c 'import json,sys,datetime as D;r=json.load(sys.stdin);t=sys.argv[1];f=D.datetime.fromisoformat;s=[x for x in r if x[0]=="Succeeded"][:5];[print("CI-HEADROOM: TIMED_OUT run started",x[1],"(P1: that CI run was killed by the CodeBuild timeout)") for x in r[:5] if "TIMED_OUT" in (x[3] or "")];d=max([round((f(b)-f(a)).total_seconds()/60) for _,a,b,_ in s] or [0]);print("CI-HEADROOM: unreadable (timeout not found in the stack file)") if not t.isdigit() else print("CI-HEADROOM: unreadable (%d rows)"%len(s)) if len(s)<5 else print("CI-HEADROOM: slowest recent CI run %d min is over 80%% of the %s min CodeBuild timeout"%(d,t)) if d>int(t)*8//10 else None' "$t" || echo "CI-HEADROOM: unreadable (0 rows)"`
+  — a printed CI-HEADROOM line is the finding: "slowest recent CI run" is P2 (P1 when it is at or over the timeout),
+  "TIMED_OUT run" is P1 (a CodePipeline CI row with status Failed whose summary says BUILD_TIMED_OUT, among the last
+  five CI executions of any status), "unreadable" means fewer than five Succeeded CI rows were read (or the aws call
+  or the timeout lookup failed), so the headroom is unknown, not fine: read the pipeline by hand and say so in the
+  review. The reviewer then reads that the message gives the added-test minutes. Not pinned to a diff: it measures the pipeline as it stands, so run it on
   EVERY diff that matches the paths above. *Why: 0c296b03's CI ran 45+ min against the 45 min limit; the limit was
   raised to 60 (core cicd stack, 2026-12-19) and the last eight Succeeded runs took 42-47 min, so 47 min sits one
   minute under the 48 min line, and the next heavy DB test crosses it. Dry-run in the 2026-12-19.5 gate commit
-  message.*
+  message. 2026-12-19.6 (reviewer P3s of that round): the first trigger printed nothing when fewer than five Succeeded
+  rows were read and ignored a timed-out run, which CodePipeline reports as status Failed with
+  `BUILD_TIMED_OUT` in `externalExecutionSummary`; both now print a CI-HEADROOM line. Dry-run in the 2026-12-19.6
+  gate commit message.*
 
 ## C. Webapps (owner / admin / patron / waiter / wine / landing)
 
