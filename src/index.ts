@@ -177,6 +177,8 @@ export {
   PRICE_REQUIRED_ERROR,
 } from './utils/price';
 export type { PriceParse } from './utils/price';
+export { posHold } from './utils/posHold';
+export type { PosHold, PosHoldKind, PosHoldSubject } from './utils/posHold';
 
 // Currency context for shared components (STR-1275). Consumers mount
 // <CurrencyProvider> with the restaurant's currency_code/currency_locale;

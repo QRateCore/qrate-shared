@@ -15,6 +15,7 @@ import { FoodItemPreviewModal } from '../../preview/FoodItemPreviewModal';
 import type {MenuItemDisplay, MenuSummary, FoodTags, BeverageTags, AddonEntry, RecommendationEntry, MenuItemPerformancePeriod, MenuItemPerformanceResponse, MenuAssociation, MenuItemJunctionSettings, ServingOption} from '../../../types/restaurant';
 import { FOOD_TAG_FIELD_MAP, toCanonical, BOOST_LABELS, asArray, isDrinkItem, type BoostLabel } from '../lib/menuUtils';
 import { parsePriceInput } from '../../../utils/price';
+import { posHold } from '../../../utils/posHold';
 import { useCurrencySymbol } from '../../../context/CurrencyContext';
 import {
   DEFAULT_HEAT_LABELS,
@@ -4791,6 +4792,28 @@ export default function EditModal({ item, restaurantId, menus, allItems, ownerFo
                   {deleteError}
                 </div>
               )}
+
+              {/* Held by the POS gate (Avi 2026-12-20). On EVERY tab, not in
+                  Advanced: the owner must see it while editing the dish they
+                  think they are publishing. pos_sellable === false only ever
+                  arrives on a POS-gated restaurant (core forces it true
+                  otherwise), and waiter/admin hosts pass nothing, so they
+                  never see it. */}
+              {(() => {
+                const hold = posHold({ pos_sellable: posSellable, pos_link_status: posLinkStatus });
+                if (!hold) return null;
+                return (
+                  <div
+                    role="status"
+                    data-testid="edit-modal-pos-hold-banner"
+                    data-pos-hold={hold.kind}
+                    className="mb-4 rounded-ctl border border-warn bg-warn-bg px-3 py-2 text-xs text-warn"
+                  >
+                    <div className="text-[13px] font-semibold">{hold.title}</div>
+                    <div className="mt-0.5">{hold.body}</div>
+                  </div>
+                );
+              })()}
 
               {activeTab === 'food_tags' && basicsSection}
               {activeTab === 'dietary' && showDietarySection && dietarySection}
