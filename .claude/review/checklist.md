@@ -2654,6 +2654,31 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   reported as a flag gap (reviewer P3); 3abd65f names the hotel type and service model too. Dry-run in the
   2026-12-19.2 gate commit message.*
 
+- **E23 The generated step lists at HEAD equal what the source manifests generate, whatever the diff touches**
+  (2026-12-21, Avi YES; PROMOTE from the canary 442749da / 97139f83 review; `stale-step-manifest`, recurring;
+  rubric S11; the HEAD-state companion of E11 and E19). E11 fires only on a diff that edits a `{ id: '…-NN`
+  line in `src/config.ts`, so it cannot see drift a push INHERITS (an earlier commit left the file stale, or a
+  manifest edit its grep misses: a spread, a helper-built step, a continuation line). **Applies to every
+  qrate-canary push, and to every qrate-admin-webapp push that touches `pipeline-steps.json`,
+  `scheduled-canaries.json` or `canary-shared.tsx`.** At the pushed HEAD, in a clean tree: (a) regenerating
+  leaves `build/pipeline-steps.json` AND `build/scheduled-canaries.json` unchanged (`npm run
+  generate:pipeline-steps`; the unit guard `pipeline-steps-drift-guard.spec.ts` must also be green, which
+  the repo's full suite already shows), and (b) for every canary with a System Health tab, its step list in
+  qrate-admin-webapp `origin/main` `apps/admin/src/lib/canary/pipeline-steps.json` equals the list in the
+  canary's `build/pipeline-steps.json` at HEAD. (a) stale ⇒ **P2** (E11's grade: the dashboard and the
+  admin repo's own CI read that file). (b) a tabbed list that differs ⇒ **P2** as E19 unless the diff under
+  review is the canary change that opens the gap and the message names `admin <sha>` for its hand-sync
+  (E11/E19); a list with no tab may lag (that is E11's `admin-sync deferred until tab:`), noted as P3 at
+  most. **Trigger** (bash; (a) from the canary repo root, (b) with `<admin>` the admin checkout):
+  `d=$(mktemp -d)/w; git worktree add -q --detach $d HEAD && cp -cR node_modules $d/node_modules && (cd $d && npm run -s generate:pipeline-steps >/dev/null && git status --porcelain -- build/ | grep -v '^??'); git worktree remove --force $d`
+  — any printed line is the finding (a). (b):
+  `for k in $(git -C <admin> show origin/main:apps/admin/src/app/system-health/_shared/canary-shared.tsx | grep -oE "stepsKey: '[A-Za-z0-9_]+'" | grep -oE "'[^']+'" | tr -d "'"); do cmp -s <(git show HEAD:build/pipeline-steps.json | jq -S --arg k $k '.[$k]') <(git -C <admin> show origin/main:apps/admin/src/lib/canary/pipeline-steps.json | jq -S --arg k $k '.[$k]') || echo "TAB STALE: $k"; done`
+  — each printed key is a tabbed list that differs. In an admin diff, run (b) with `<canary>` `origin/main` as the
+  left side and the diff's own copy on the right. *Why: 442749da added tco-11..19 to `config.ts` (E11's
+  trigger hit it) and left `build/pipeline-steps.json` 45 lines short; 97139f83 regenerated it a commit
+  later, so every canary push between them carried a stale file that E11 did not look at. Dry-run in the
+  2026-12-21.1 gate commit message.*
+
 ## F. Firmware (qrate-table-device)
 
 - **F1** Firmware change ⇒ owner device simulator re-synced (`ship-device-sim.sh`).
