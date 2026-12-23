@@ -3165,3 +3165,16 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `package.json`, but its known-good controls were a requirements file and package.json only; its filter printed the
   exact PEP 621 (`"hypothesis==6.176.0",`) and Poetry (`hypothesis = "6.176.0"`) pins it should drop (reviewer P3
   2026-12-17). Dry-run in the 2026-12-17.4 gate commit message.*
+- **G21 Re-syncing a vendored snapshot greps for, and updates, the OLD snapshot sha everywhere it is cited**
+  (2026-12-23, Avi YES 2026-12-19; `vendored-snapshot-stale-at-push`, from copilot 7ab45ec / 9edc114, the
+  owner-API snapshot synced from core). A diff that moves a vendored snapshot's recorded source sha (the
+  `-<40-hex>` / `+<40-hex>` pair in a `*.source` file such as copilot `src/spec_data/owner-api.source`) must also
+  update every OTHER place that cites the old sha (test comments like "Real bundled snapshot (core e5759f4d)",
+  docs, sync notes), or the message says why one stays. A stale citation tells the next reader the tests ran
+  against a snapshot they did not. Any hit left ⇒ **P3**. **Trigger:** for each `*.source` file in
+  `git diff --name-only <base>..HEAD`:
+  `old=$(git diff <base>..HEAD -- <file> | grep -E '^-[0-9a-f]{40}( |$)' | head -1 | cut -c2-41)`, then
+  `[ -n "$old" ] && git grep -n -e "${old:0:8}" HEAD -- . ':!<file>'` — any output is the finding.
+  *Dry-run (G16): copilot 9edc114 tree still cites `e5759f4d` at `tests/unit/test_round2_review_fixes.py:415`
+  (1 hit, the stale-citation shape); the real re-sync 7ab45ec (old `e5759f4d` → `780cf3b1`) has 0 hits, and HEAD
+  has 0 hits for the current `780cf3b1`.*
