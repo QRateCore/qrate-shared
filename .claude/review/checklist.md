@@ -2515,27 +2515,107 @@ output must say PASS / FAIL / N/A — never silently skip a triggered check.
   `kar-phone-cart-send-pipeline.spec.ts:370` "01-04, before groups 05/06/07" and `:618-619` "Same worker as
   01-04 … 05 still proves core's 409", and moved the split-line assertion from cbg-03 to cbg-05 while
   cbg-03's `journey` (`config.ts:1460`) still claimed it; 204c022 fixed all three.*
-- **E18 A cleanup that asserts a teardown result still runs every remaining teardown step before it fails**
-  (2026-12-13, Avi; `cleanup-assert-aborts-teardown`, PROMOTE from the canary 3827697 → afb77dc review;
-  E2's and E13's sibling for ordering). In any canary, fuzz or E2E cleanup the diff adds or edits
-  (`async function cleanup*/teardown*`, `afterAll`, `afterEach`), a check on one teardown step (void,
-  cancel, refund, delete) must not abort the steps after it: record the miss (`let miss = ''`, an
-  `errors[]`), run every remaining cancel / close / reset / delete and its read-back, then fail ONCE at the
-  end with the recorded message. A teardown call's own throw is caught and recorded the same way. Likewise a
-  flag that tells a later teardown "X is already done" (`ids.refunded`, `cleaned`) is set only AFTER X is
-  read back, never on a 200 alone. An `expect(` or `throw` that can fire before a later teardown call in the
-  same cleanup block ⇒ **P2**: one missed void leaves the tables open, the session live and the shared
-  fixture dirty for every canary that runs next. **Trigger:** in `bash`,
-  `for f in $(git diff --name-only <base>..HEAD -- 'src/*.ts' 'fuzz/*.ts' 'e2e/*.ts' ':!src/__tests__/*'); do git show HEAD:"$f" | awk -v F="$f" '!d && /(async function (cleanup|teardown)[A-Za-z]*\(|\.after(All|Each)\()/ {d=gsub(/\{/,"{")-gsub(/\}/,"}"); if (d<0) d=0; n=0; next} d {L[++n]=$0; N[n]=NR; d+=gsub(/\{/,"{")-gsub(/\}/,"}"); if (d<=0) {l=0; for (i=1;i<=n;i++) if (L[i] ~ /(close|cancel|reset|delete|void|archive|ack)[A-Z][A-Za-z]*\(|end[A-Z][A-Za-z]*Session\(|.DELETE./) l=i; for (i=1;i<l;i++) if (L[i] ~ /(^|[^.A-Za-z])(expect\(|throw )/ && L[i] !~ /^[[:space:]]*(\/\/|\*)/) print F":"N[i]":"L[i]; d=0}}'; done`
-  prints each `expect(` / `throw` that comes before the block's last teardown call; read each hit (one
-  inside a `try` whose `catch` records and continues is fine). For a teardown flag, grep the spec for the
-  flag's assignments (`git show HEAD:<spec> | grep -nE '<flag> *= *true'`) and confirm each sits after the
-  read-back that proves it. *Why: 3827697's wv13 `cleanupAndAssert` asserted the void-open result
-  (`waiter-v13-table-actions-pipeline.spec.ts:460-461`) before cancelling the order and closing tables
-  shared with waiter-v14-billing, so a void miss left both tables open; and ocur-07 set `ids.refunded`
-  (which makes `afterAll` confirm `refunded_elsewhere: true`) on a 200 before Clover showed no money held.
-  afb77dc records the void miss and rethrows it after the read-backs, and sets the flag only after
-  `heldCents === 0`.*
+- **E18 A failed teardown step or teardown check never skips the cleanup steps after it** (2026-12-13, Avi;
+  `cleanup-assert-aborts-teardown`, PROMOTE from the canary 3827697 → afb77dc review; widened 2026-12-23, Avi YES,
+  from a failed CHECK to a failed STEP; E2's and E13's sibling for ordering). In any canary, fuzz or E2E cleanup
+  the diff adds or edits (`async function cleanup*`, `async function teardown*`, `afterAll`, `afterEach`, and a
+  `test(` or `runStep(` whose title or step id says teardown, cleanup or restore), nothing that can fail may stand
+  in front of a later cleanup step unguarded. That covers BOTH shapes: (a) a check on one teardown step (void,
+  cancel, refund, delete) written as `expect(` or `throw`, and (b) the teardown step's own call throwing or
+  rejecting — one table's, order's, restaurant's or loop iteration's teardown must not skip the next one's.
+  Record the miss (`let miss = ''`, `errors[]`, `.catch((e) => { failed.push(e); })`, or a `try`/`catch` around
+  that one step), run every remaining cancel / close / reset / delete and its read-back, then fail ONCE at the end
+  with the recorded message, so the step still goes red. A `.catch` that drops the error is not a record (E2).
+  `try { a(); b(); } catch` does not help: `b` is still skipped. Likewise a flag that tells a later teardown "X is
+  already done" (`ids.refunded`, `cleaned`) is set only AFTER X is read back, never on a 200 alone. Either shape
+  left in the diff ⇒ **P2**: one missed step leaves the tables open, the session live and the shared fixture dirty
+  for every canary that runs next. **Trigger** (python; prints each unguarded call or check in a changed cleanup
+  block that would skip a later teardown call or later loop iterations; a helper whose body cannot throw is left
+  out):
+  `python3 - <base> HEAD <<'EOF'`
+  `import re,subprocess as s,sys`
+  `b,h=sys.argv[1:3]; g=lambda *a: s.run(['git',*a],capture_output=True,text=True,errors='replace').stdout`
+  `OPEN=re.compile(r"""(?:(?:async function|const) +\w*(?:[Cc]leanup|[Cc]leanUp|[Tt]eardown|[Rr]estore)\w*|\.(?:afterAll|afterEach)\(|(?:\btest|runStep)\(.*['"\x60][^'"\x60]*(?i:teardown|clean.?up|restore))""")`
+  `CALL=re.compile(r"""(?<![A-Za-z])(?:(?:teardown|cleanup|cleanUp)\w*\(|(?:close|cancel|reset|delete|remove|restore|release|void|archive|ack|acknowledge|revoke|unassign)[A-Z]\w*\(|end[A-Z]\w*Session\()|\.delete\(|['"]DELETE['"]""")`
+  `FAIL=re.compile(r'(?<![.\w])(?:expect(?:\.poll)?\(|throw )')`
+  `def block(T,a):`
+  `  d=0`
+  `  for j in range(a,len(T)):`
+  `    d+=(T[j]=='{')-(T[j]=='}')`
+  `    if d==0: return j`
+  `  return len(T)`
+  `BODY=re.compile(r"""(?:=>|\)(?:\s*:\s*(?:[\w\[\] |&.]|<(?:[^<>]|<[^<>]*>)*>)+?)?)\s*\{""")`
+  `def quiet(n,memo={}):`
+  `  if n in ('','delete'): return False`
+  `  if n in memo: return memo[n]`
+  `  defs=[]`
+  `  for hit in g('grep','-nE',rf'^ *(export +)?(async +)?(function +{n} *[(<]|const +{n} *=|{n} *\([^;]*\)[^;]*\{{ *$)',h,'--','src','fuzz','e2e').split('\n'):`
+  `    if hit.count(':')<3: continue`
+  `    _,path,no=hit.split(':',3)[:3]`
+  `    D='\n'.join(x for x in g('show',f'{h}:{path}').split('\n')[int(no)-1:] )`
+  `    k=BODY.search(D)`
+  `    if not k or re.match(r'[^\n]*=>[ \t]*[^ \t\n{]',D): defs.append(False); continue`
+  `    B=D[k.end()-1:block(D,k.end()-1)]`
+  `    B=re.sub(r'(?m)^\s*//.*$','',B)`
+  `    for t in reversed(list(re.finditer(r'\btry\s*\{',B))):`
+  `      z=block(B,t.end()-1)`
+  `      if re.match(r'\s*catch',B[z+1:]): B=B[:t.start()]+B[z+1:]`
+  `    defs.append(not FAIL.search(B) and not re.search(r'\breturn +(?!await\b)[\w.]+(?:<[^\n()]*>)?\(',B) and all('.catch(' in x for x in re.findall(r'\bawait\b[^;]*;',B)))`
+  `  memo[n]=bool(defs) and all(defs); return memo[n]`
+  `for f in g('diff','--name-only','--diff-filter=AM',f'{b}..{h}','--','src/*.ts','fuzz/*.ts','e2e/*.ts',':!src/__tests__/*').split():`
+  `  L=g('show',f'{h}:{f}').split('\n'); ch=set()`
+  `  for m in re.finditer(r'^@@ -\S+ \+(\d+)(?:,(\d+))?',g('diff','-U0',f'{b}..{h}','--',f),re.M):`
+  `    a,n=int(m[1]),int(m[2] or 1); ch.update(range(a,a+max(n,1)))`
+  `  C=['' if l.lstrip().startswith(('//','*','/*')) else l for l in L]`
+  `  T='\n'.join(C); start=[0]`
+  `  for l in C: start.append(start[-1]+len(l)+1)`
+  `  line=lambda p: T.count('\n',0,p)+1`
+  `  close=lambda p: block(T,p)`
+  `  done=0`
+  `  for i,l in enumerate(C,1):`
+  `    m=OPEN.search(l)`
+  `    if not m or start[i-1]<done or 'describe(' in l: continue`
+  `    k=BODY.search(T,start[i-1]+m.start())`
+  `    if not k: continue`
+  `    o=k.end()-1`
+  `    e=close(o); done=e`
+  `    if not ch & set(range(i,line(e)+1)): continue`
+  `    B=T[o:e]; trys=[]; loops=[]`
+  `    for t in re.finditer(r'\btry\s*\{',B):`
+  `      a=o+t.end()-1; z=close(a); c=fin=None; p=z+1`
+  `      k=re.compile(r'\s*catch\s*(?:\([^)]*\)\s*)?\{').match(T,p)`
+  `      if k: c=True; p=close(k.end()-1)+1`
+  `      k=re.compile(r'\s*finally\s*\{').match(T,p)`
+  `      if k: fin=(k.end()-1,close(k.end()-1))`
+  `      trys.append((a,z,c,fin))`
+  `    for t in re.finditer(r'\b(?:for|while)\s*(?:await\s*)?\(|\.forEach\(',B):`
+  `      a=o+t.start(); br=T.find('{',o+t.end()); semi=T.find(';\n',o+t.end())`
+  `      loops.append((a,close(br) if 0<=br and (semi<0 or br<semi) else semi))`
+  `    calls=[o+c.start() for c in CALL.finditer(B) if not re.search(r'function +\w*$',T[max(0,o+c.start()-40):o+c.start()])]`
+  `    def caught(p):`
+  `      semi=T.find(';\n',p); return '.catch(' in T[p:semi if semi>=0 else len(T)] or 'allSettled' in T[max(o,p-200):p]`
+  `    def protected(p,q):`
+  `      return any(a<p<z and ((fin and fin[0]<q<fin[1]) or (c and not a<q<z)) for a,z,c,fin in trys)`
+  `    for p in sorted([(x,True) for x in calls if not caught(x) and not quiet(re.match(r'\.?(\w*)',T[x:]).group(1))]+[(o+x.start(),False) for x in FAIL.finditer(B)]):`
+  `      p,isc=p`
+  `      after=[q for q in calls if q>p and line(q)!=line(p) and not protected(p,q)]`
+  `      inloop=isc and any(a<p<z and not any(c and a<x<p<y<=z for x,y,c,_ in trys) for a,z in loops)`
+  `      if after or inloop:`
+  `        print(f'{f}:{line(p)}: {L[line(p)-1].strip()[:100]}  [skips {"line "+str(line(after[0])) if after else "later loop iterations"}]')`
+  `EOF`
+  — each hit is READ. Fine: the helper it calls catches everything (read it), the skipped step only makes sense if
+  the failed one succeeded, or a later `afterAll` of the same spec redoes it. Read by hand: a helper reached
+  through a wrapper or a method the script cannot name, a `runStep(` whose teardown id is on a later line, cleanup split over several `test(` blocks of one
+  `describe.serial` (an earlier red one skips the rest), and a teardown under another name. For a teardown flag,
+  grep the spec for the flag's assignments (`git show HEAD:<spec> | grep -nE '<flag> *= *true'`) and confirm each
+  sits after the read-back that proves it. *Why: 3827697's wv13 `cleanupAndAssert` asserted the void-open result
+  (`waiter-v13-table-actions-pipeline.spec.ts:460-461`) before cancelling the order and closing tables shared with
+  waiter-v14-billing, so a void miss left both tables open; and ocur-07 set `ids.refunded` (which makes `afterAll`
+  confirm `refunded_elsewhere: true`) on a 200 before Clover showed no money held. afb77dc records the void miss
+  and rethrows it after the read-backs, and sets the flag only after `heldCents === 0`. The waiter-v18-share
+  `wvs-11-teardown` step, before canary c2f4283f was pushed, awaited `fx.teardownTable(TABLE)` then the second
+  table's: a failure on the first skipped the second, and the old trigger saw neither a `test('… teardown')` block
+  nor a throwing call. c2f4283f loops the tables, records each failure and throws after.*
 - **E19 A deferral note that names a canary WITH a System Health tab counts as no deferral** (2026-12-13,
   Avi; `stale-step-manifest`, recurring; rubric S11; tightens E11). When a canary diff changes what a
   canary's System Health tab shows — a step id or label (E11), or the behaviour its qrate-admin-webapp
